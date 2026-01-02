@@ -1,0 +1,69 @@
+---
+description: Privacy-first design principles and data handling rules
+globs: ["**/*.kt"]
+alwaysApply: true
+---
+
+# Privacy Rules (CRITICAL)
+
+## On-Device First
+
+- **ALL media stays on device by default**
+- ML inference happens locally only
+- No telemetry or analytics without explicit opt-in
+- Never upload raw photos without explicit user consent
+
+## Server Sync (Future)
+
+When implemented, sync ONLY:
+- Encrypted embeddings (never raw photos)
+- Anonymized labels (no PII)
+- Aggregated statistics
+- User must explicitly opt-in per feature
+
+## Consent Settings
+
+- Provide granular opt-in controls
+- Never assume consent
+- Clear explanations of what data leaves device
+- Easy way to revoke consent and delete synced data
+
+## Data Classification
+
+| Data Type | Local | Sync Allowed | Encryption Required |
+|-----------|-------|--------------|---------------------|
+| Photos/Videos | ✅ | ❌ Never | N/A |
+| Face Embeddings | ✅ | ⚠️ Opt-in | ✅ AES-GCM |
+| Person Names | ✅ | ⚠️ Opt-in | ✅ |
+| Age/Emotion Predictions | ✅ | ⚠️ Opt-in | ✅ |
+| User Feedback | ✅ | ⚠️ Opt-in | ✅ |
+| Usage Statistics | ✅ | ⚠️ Opt-in | Aggregated only |
+
+## Implementation Checklist
+
+When adding any feature that handles user data:
+
+- [ ] Data stays on device by default
+- [ ] No network calls without explicit consent
+- [ ] Clear user messaging about what's stored
+- [ ] Option to delete/clear stored data
+- [ ] If sync is added: encryption, consent flow, revocation
+
+## Code Patterns
+
+```kotlin
+// ✅ GOOD: Check consent before sync
+suspend fun syncFeedback() {
+    if (!syncSettings.isFeedbackSyncEnabled()) {
+        return // User hasn't opted in
+    }
+    
+    val encryptedData = encryptFeedback(localFeedback)
+    syncManager.uploadEncrypted(encryptedData)
+}
+
+// ❌ BAD: Automatic sync without consent
+suspend fun syncFeedback() {
+    syncManager.upload(localFeedback) // No consent check!
+}
+```

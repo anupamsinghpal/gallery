@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Gallery</string>
+    
+    <!-- Navigation -->
+    <string name="nav_gallery">Gallery</string>
+    <string name="nav_albums">Albums</string>
+    <string name="nav_moments">Moments</string>
+    <string name="nav_people">People</string>
+    <string name="nav_map">Map</string>
+    <string name="nav_settings">Settings</string>
+    
+    <!-- Albums -->
+    <string name="albums_title">Albums</string>
+    <string name="albums_empty">No albums found</string>
+    <string name="albums_empty_message">Your photos and videos will appear here organized by folder</string>
+    <string name="albums_item_count">%d items</string>
+    <string name="albums_album_empty">Album is empty</string>
+    
+    <!-- Map -->
+    <string name="map_empty">No photos with location</string>
+    <string name="map_empty_message">Photos with GPS data will appear on the map</string>
+    <string name="map_photos_in_view">%d photos in view</string>
+    <string name="map_loading">Loading photos with location…</string>
+    
+    <!-- People -->
+    <string name="people_empty">No People Found</string>
+    <string name="people_empty_message">Scan your photos to find and group faces automatically</string>
+    <string name="people_start_scan">Start Scanning</string>
+    <string name="people_scanning">Scanning for faces…</string>
+    <string name="people_review_suggestions">Review Suggestions</string>
+    <string name="people_faces_need_review">%d faces need your review</string>
+    <string name="people_privacy_note">Face detection runs on-device.\nNo photos are uploaded.</string>
+    
+    <!-- Gallery -->
+    <string name="gallery_empty">No photos or videos found</string>
+    <string name="gallery_permission_required">Storage permission required</string>
+    <string name="gallery_grant_permission">Grant Permission</string>
+    
+    <!-- Viewer -->
+    <string name="viewer_metadata">Details</string>
+    <string name="viewer_share">Share</string>
+    <string name="viewer_delete">Delete</string>
+    <string name="viewer_copy_metadata">Copy Metadata</string>
+    <string name="viewer_metadata_copied">Metadata copied to clipboard</string>
+    
+    <!-- Metadata labels -->
+    <string name="metadata_filename">Filename</string>
+    <string name="metadata_date_taken">Date Taken</string>
+    <string name="metadata_dimensions">Dimensions</string>
+    <string name="metadata_file_size">File Size</string>
+    <string name="metadata_camera">Camera</string>
+    <string name="metadata_iso">ISO</string>
+    <string name="metadata_exposure">Exposure</string>
+    <string name="metadata_focal_length">Focal Length</string>
+    <string name="metadata_location">Location</string>
+    <string name="metadata_aperture">Aperture</string>
+    
+    <!-- Permissions -->
+    <string name="permission_media_title">Media Access Required</string>
+    <string name="permission_media_message">Gallery needs access to your photos and videos to display them.</string>
+    <string name="permission_location_title">Location Access</string>
+    <string name="permission_location_message">Enable location access to view photos on a map.</string>
+    
+    <!-- Content descriptions -->
+    <string name="cd_media_thumbnail">Media thumbnail</string>
+    <string name="cd_play_video">Play video</string>
+    <string name="cd_back">Go back</string>
+    <string name="cd_show_metadata">Show details</string>
+</resources>
+

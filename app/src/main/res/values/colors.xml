@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Launcher icon colors -->
+    <color name="ic_launcher_background">#00897B</color>
+    
+    <!-- Theme colors -->
+    <color name="primary">#00897B</color>
+    <color name="primary_dark">#00695C</color>
+    <color name="accent">#FFB300</color>
+</resources>
+

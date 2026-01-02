@@ -1,0 +1,119 @@
+---
+description: ML module architecture and implementation patterns
+globs: ["**/ml/**/*.kt"]
+alwaysApply: false
+---
+
+# ML Module Rules
+
+## Interface-First Design
+
+All ML operations must go through interfaces to enable pluggable implementations:
+
+```kotlin
+// Define interface in ml/ package
+interface FaceDetector {
+    suspend fun detectFaces(bitmap: Bitmap): List<DetectedFace>
+    fun isReady(): Boolean
+    fun release()
+}
+
+// Implement with Fake for development
+class FakeFaceDetector : FaceDetector { ... }
+
+// Future: Real implementation
+class TFLiteFaceDetector : FaceDetector { ... }
+```
+
+## Pluggability
+
+- All ML operations go through `MLModelProvider` interface
+- Bind implementations in `MLModule.kt` via Hilt
+- To swap implementations, update only the DI module
+
+## No Fake Training
+
+The app does **NOT** train models on-device. It only:
+- Stores embeddings in Room
+- Performs centroid-based clustering (averaging embeddings)
+- Uses kNN for similarity matching
+- Adjusts thresholds based on user feedback
+- Applies calibration offsets (not retraining)
+
+## Embedding Storage
+
+- Store embeddings as `ByteArray` (serialized FloatArray)
+- Use Room `@TypeConverter` for serialization
+- Index embedding IDs for fast lookup
+
+## Clustering Logic
+
+```kotlin
+class FaceClusterManager @Inject constructor(
+    private val faceClusterDao: FaceClusterDao
+) {
+    companion object {
+        const val CONFIDENT_THRESHOLD = 0.7f
+        const val UNCERTAIN_LOWER = 0.5f
+        const val UNCERTAIN_UPPER = 0.7f
+    }
+    
+    suspend fun findBestMatch(embedding: FloatArray): MatchResult {
+        val persons = faceClusterDao.getAllPersonsWithEmbeddings()
+        
+        var bestMatch: PersonEntity? = null
+        var bestSimilarity = 0f
+        
+        for (person in persons) {
+            val centroid = person.centroidEmbedding ?: continue
+            val similarity = cosineSimilarity(embedding, centroid)
+            
+            if (similarity > bestSimilarity) {
+                bestSimilarity = similarity
+                bestMatch = person
+            }
+        }
+        
+        return when {
+            bestMatch == null -> MatchResult.NoMatch
+            bestSimilarity >= (bestMatch.confidenceThreshold ?: CONFIDENT_THRESHOLD) ->
+                MatchResult.Confident(bestMatch, bestSimilarity)
+            bestSimilarity >= UNCERTAIN_LOWER ->
+                MatchResult.Uncertain(bestMatch, bestSimilarity)
+            else -> MatchResult.NoMatch
+        }
+    }
+}
+```
+
+## User Feedback Loop
+
+```
+User confirms/rejects face assignment
+    → Store feedback in FaceClusterFeedbackEntity
+    → Update Person centroid (average of assigned embeddings)
+    → Adjust confidence_threshold for that Person
+```
+
+## Fake Implementation Documentation
+
+Always clearly mark fake implementations:
+
+```kotlin
+/**
+ * FAKE IMPLEMENTATION - FOR DEVELOPMENT ONLY
+ * 
+ * This generates random face detections for testing UI/flow.
+ * Replace with TFLiteFaceDetector for production.
+ * 
+ * @see TFLiteFaceDetector (future implementation)
+ */
+@Singleton
+class FakeFaceDetector @Inject constructor() : FaceDetector { ... }
+```
+
+## Switching to Real Models
+
+1. Implement `TFLiteFaceDetector`, `TFLiteFaceEmbedder`
+2. Update constructor to inject real implementations
+3. Or create `TFLiteMLModelProvider` and bind it in `MLModule.kt`

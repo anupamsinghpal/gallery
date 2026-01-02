@@ -1,0 +1,152 @@
+---
+description: Hilt dependency injection patterns and module organization
+globs: ["**/di/**/*.kt", "**/*Module.kt"]
+alwaysApply: false
+---
+
+# Dependency Injection (Hilt)
+
+## Module Organization
+
+```
+di/
+├── AppModule.kt        → Application-scoped dependencies
+├── DatabaseModule.kt   → Room database and DAOs
+├── RepositoryModule.kt → Repository bindings
+├── MLModule.kt         → ML provider bindings
+```
+
+## Scoping
+
+- `@Singleton` for app-wide singletons (Database, MLProvider)
+- `@ViewModelScoped` rarely needed; prefer constructor injection
+- Avoid `@ActivityScoped` unless truly necessary
+
+## Bindings
+
+- Use `@Binds` for interface-to-implementation
+- Use `@Provides` for complex object creation
+- Qualify with `@Named` only when necessary
+
+## Module Examples
+
+```kotlin
+// DatabaseModule.kt
+@Module
+@InstallIn(SingletonComponent::class)
+object DatabaseModule {
+    
+    @Provides
+    @Singleton
+    fun provideDatabase(
+        @ApplicationContext context: Context
+    ): SmartGalleryDatabase {
+        return Room.databaseBuilder(
+            context,
+            SmartGalleryDatabase::class.java,
+            "smart_gallery.db"
+        ).build()
+    }
+    
+    @Provides
+    fun provideFaceClusterDao(db: SmartGalleryDatabase): FaceClusterDao {
+        return db.faceClusterDao()
+    }
+}
+
+// RepositoryModule.kt
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class RepositoryModule {
+    
+    @Binds
+    abstract fun bindMediaRepository(
+        impl: MediaRepositoryImpl
+    ): MediaRepository
+}
+
+// MLModule.kt
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class MLModule {
+    
+    @Binds
+    @Singleton
+    abstract fun bindMLModelProvider(
+        impl: PlaceholderMLProvider
+    ): MLModelProvider
+    
+    // To switch to real ML:
+    // @Binds
+    // @Singleton
+    // abstract fun bindMLModelProvider(
+    //     impl: TFLiteMLProvider
+    // ): MLModelProvider
+}
+```
+
+## ViewModel Injection
+
+```kotlin
+@HiltViewModel
+class GalleryViewModel @Inject constructor(
+    private val getMediaItemsUseCase: GetMediaItemsUseCase,
+    private val mediaRepository: MediaRepository
+) : ViewModel() {
+    // ...
+}
+
+// In Composable
+@Composable
+fun GalleryScreen(
+    viewModel: GalleryViewModel = hiltViewModel()
+) {
+    // ...
+}
+```
+
+## Application Class
+
+```kotlin
+@HiltAndroidApp
+class SmartGalleryApp : Application()
+```
+
+## Activity Setup
+
+```kotlin
+@AndroidEntryPoint
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            SmartGalleryTheme {
+                NavGraph()
+            }
+        }
+    }
+}
+```
+
+## Testing with Hilt
+
+```kotlin
+// Test module to replace real implementations
+@Module
+@InstallIn(SingletonComponent::class)
+object TestMLModule {
+    
+    @Provides
+    @Singleton
+    fun provideTestMLProvider(): MLModelProvider {
+        return FakeMLProvider()
+    }
+}
+
+// Use @UninstallModules to replace in tests
+@HiltAndroidTest
+@UninstallModules(MLModule::class)
+class PeopleScreenTest {
+    // ...
+}
+```

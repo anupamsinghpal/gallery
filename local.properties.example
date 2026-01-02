@@ -1,0 +1,9 @@
+# Local properties - Copy this to local.properties and fill in your values
+# Do NOT commit local.properties to version control
+
+# Android SDK location
+sdk.dir=/path/to/android/sdk
+
+# Google Maps API Key (optional - needed for map features in Iteration 2)
+MAPS_API_KEY=your_google_maps_api_key_here
+

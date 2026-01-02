@@ -1,0 +1,59 @@
+---
+description: Smart Gallery project overview and context
+globs: []
+alwaysApply: true
+---
+
+# Smart Gallery Project Overview
+
+## What is Smart Gallery?
+
+A production-grade Android gallery app with AI-powered features, built with Kotlin and Jetpack Compose. The app is **privacy-first** - all data stays on device by default, with optional encrypted sync.
+
+## Core Features
+
+1. **Gallery Grid**: Browse photos/videos from device storage
+2. **Media Viewer**: Full-screen viewing with pinch-to-zoom, swipe navigation
+3. **Metadata Sheet**: EXIF data, GPS, file info with copy action
+4. **Map Mode**: Location-based photo grouping with Google Maps
+5. **People Tab**: Face detection, clustering, person identification
+6. **Future**: Age estimation, emotion recognition, server sync
+
+## Tech Stack
+
+| Component | Technology |
+|-----------|------------|
+| Language | Kotlin |
+| UI | Jetpack Compose + Material 3 |
+| Architecture | Clean Architecture + MVVM |
+| DI | Hilt |
+| Database | Room |
+| Async | Coroutines + Flow |
+| Image Loading | Coil |
+| Video | Media3 ExoPlayer |
+| Maps | Google Maps Compose |
+| ML | TensorFlow Lite (pluggable) |
+
+## Project Status
+
+- ✅ Iteration 1: Gallery + Viewer + Metadata
+- ✅ Iteration 2: Map Mode + Location grouping
+- ✅ Iteration 3: Moments (basic)
+- ✅ Iteration 4: People tab + Face clustering
+- ⏳ Iteration 5: Age + Emotion modules
+- ⏳ Iteration 6: Settings + Privacy + Sync
+
+## Key Design Decisions
+
+1. **Privacy-First**: No data leaves device without explicit consent
+2. **Pluggable ML**: Interfaces allow swapping TFLite/ONNX backends
+3. **No Fake Training**: Only embedding storage, clustering, threshold tuning
+4. **Clean Architecture**: Strict layer separation for testability
+5. **Offline-First**: Full functionality without network
+
+## Documentation
+
+- `README.md` - Setup, features, run instructions
+- `ARCHITECTURE.md` - System design, data flow
+- `CODING_STANDARDS.md` - Detailed code patterns
+- `.cursor/rules/` - AI assistant rules (this directory)

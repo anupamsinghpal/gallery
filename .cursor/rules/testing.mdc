@@ -1,0 +1,201 @@
+---
+description: Testing patterns and conventions
+globs: ["**/test/**/*.kt", "**/androidTest/**/*.kt"]
+alwaysApply: false
+---
+
+# Testing Rules
+
+## Unit Tests
+
+- Test ViewModels with fake repositories
+- Test Use Cases with mock dependencies
+- Test Room DAOs with in-memory database
+
+## UI Tests
+
+- Use Compose testing APIs
+- Test critical user flows (gallery → viewer → metadata)
+- Test permission handling scenarios
+
+## ML Tests
+
+- Verify fake implementations work correctly
+- Test clustering logic with synthetic embeddings
+- Test feedback loop updates centroids correctly
+
+## ViewModel Test Example
+
+```kotlin
+@OptIn(ExperimentalCoroutinesApi::class)
+class GalleryViewModelTest {
+    
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+    
+    private lateinit var viewModel: GalleryViewModel
+    private lateinit var fakeRepository: FakeMediaRepository
+    
+    @Before
+    fun setup() {
+        fakeRepository = FakeMediaRepository()
+        viewModel = GalleryViewModel(GetMediaItemsUseCase(fakeRepository))
+    }
+    
+    @Test
+    fun `initial state is loading`() = runTest {
+        assertEquals(GalleryUiState.Loading, viewModel.uiState.value)
+    }
+    
+    @Test
+    fun `loadMedia emits success with items`() = runTest {
+        val items = listOf(createTestMediaItem(1), createTestMediaItem(2))
+        fakeRepository.setItems(items)
+        
+        viewModel.loadMedia()
+        advanceUntilIdle()
+        
+        val state = viewModel.uiState.value
+        assertTrue(state is GalleryUiState.Success)
+        assertEquals(2, (state as GalleryUiState.Success).items.size)
+    }
+}
+
+// MainDispatcherRule for coroutine testing
+class MainDispatcherRule(
+    private val dispatcher: TestDispatcher = UnconfinedTestDispatcher()
+) : TestWatcher() {
+    override fun starting(description: Description) {
+        Dispatchers.setMain(dispatcher)
+    }
+    override fun finished(description: Description) {
+        Dispatchers.resetMain()
+    }
+}
+```
+
+## Room DAO Test Example
+
+```kotlin
+@RunWith(AndroidJUnit4::class)
+class FaceClusterDaoTest {
+    
+    private lateinit var database: SmartGalleryDatabase
+    private lateinit var dao: FaceClusterDao
+    
+    @Before
+    fun setup() {
+        database = Room.inMemoryDatabaseBuilder(
+            ApplicationProvider.getApplicationContext(),
+            SmartGalleryDatabase::class.java
+        ).allowMainThreadQueries().build()
+        dao = database.faceClusterDao()
+    }
+    
+    @After
+    fun teardown() {
+        database.close()
+    }
+    
+    @Test
+    fun insertAndRetrievePerson() = runBlocking {
+        val person = PersonEntity(name = "Test Person")
+        val id = dao.insertPerson(person)
+        
+        val retrieved = dao.getPersonById(id)
+        assertNotNull(retrieved)
+        assertEquals("Test Person", retrieved?.name)
+    }
+    
+    @Test
+    fun updatePersonCentroid() = runBlocking {
+        val person = PersonEntity(name = "Test")
+        val id = dao.insertPerson(person)
+        
+        val newCentroid = FloatArray(128) { it.toFloat() }
+        dao.updatePersonCentroid(id, newCentroid)
+        
+        val updated = dao.getPersonById(id)
+        assertArrayEquals(newCentroid, updated?.centroidEmbedding)
+    }
+}
+```
+
+## Compose UI Test Example
+
+```kotlin
+@HiltAndroidTest
+class GalleryScreenTest {
+    
+    @get:Rule(order = 0)
+    val hiltRule = HiltAndroidRule(this)
+    
+    @get:Rule(order = 1)
+    val composeTestRule = createAndroidComposeRule<MainActivity>()
+    
+    @Before
+    fun setup() {
+        hiltRule.inject()
+    }
+    
+    @Test
+    fun galleryGrid_displaysPhotos() {
+        composeTestRule.onNodeWithTag("gallery_grid")
+            .assertIsDisplayed()
+    }
+    
+    @Test
+    fun tapPhoto_opensViewer() {
+        composeTestRule.onAllNodesWithTag("media_thumbnail")
+            .onFirst()
+            .performClick()
+        
+        composeTestRule.onNodeWithTag("viewer_screen")
+            .assertIsDisplayed()
+    }
+}
+```
+
+## Fake Repository Pattern
+
+```kotlin
+class FakeMediaRepository : MediaRepository {
+    private val items = MutableStateFlow<List<MediaItem>>(emptyList())
+    
+    fun setItems(newItems: List<MediaItem>) {
+        items.value = newItems
+    }
+    
+    override fun getMediaItems(offset: Int, limit: Int): Flow<List<MediaItem>> {
+        return items.map { it.drop(offset).take(limit) }
+    }
+    
+    override fun getAllMediaItems(): Flow<List<MediaItem>> = items
+}
+```
+
+## Test Data Factory
+
+```kotlin
+object TestDataFactory {
+    fun createMediaItem(
+        id: Long = Random.nextLong(),
+        isVideo: Boolean = false,
+        hasLocation: Boolean = false
+    ): MediaItem {
+        return MediaItem(
+            id = id,
+            uri = Uri.parse("content://media/external/images/media/$id"),
+            displayName = "test_$id.jpg",
+            dateTaken = System.currentTimeMillis(),
+            dateModified = System.currentTimeMillis(),
+            size = 1024L,
+            mimeType = if (isVideo) "video/mp4" else "image/jpeg",
+            width = 1920,
+            height = 1080,
+            latitude = if (hasLocation) 37.7749 else null,
+            longitude = if (hasLocation) -122.4194 else null
+        )
+    }
+}
+```

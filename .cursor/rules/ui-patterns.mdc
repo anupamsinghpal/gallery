@@ -1,0 +1,156 @@
+---
+description: UI/UX patterns for gallery, viewer, maps, and people screens
+globs: ["**/presentation/**/*.kt"]
+alwaysApply: false
+---
+
+# UI/UX Guidelines
+
+## Gallery Grid
+
+- Use `LazyVerticalGrid` with `GridCells.Adaptive(minSize = 100.dp)`
+- Show loading placeholders (shimmer or solid color)
+- Support pull-to-refresh where appropriate
+- Use stable keys for items
+
+```kotlin
+LazyVerticalGrid(
+    columns = GridCells.Adaptive(minSize = 100.dp),
+    contentPadding = PaddingValues(4.dp)
+) {
+    items(
+        items = mediaItems,
+        key = { it.id }  // Stable key for performance
+    ) { item ->
+        MediaThumbnail(item)
+    }
+}
+```
+
+## Viewer
+
+- Pinch-to-zoom for images with proper gesture handling
+- **Disable HorizontalPager swipe when zoomed**
+- ExoPlayer for video with proper lifecycle management
+- Bottom sheet for metadata (ModalBottomSheet)
+
+```kotlin
+// Zoom state management
+class ZoomState {
+    var scale by mutableFloatStateOf(1f)
+    var offsetX by mutableFloatStateOf(0f)
+    var offsetY by mutableFloatStateOf(0f)
+    
+    val isZoomed: Boolean get() = scale > 1.05f
+    
+    fun reset() {
+        scale = 1f
+        offsetX = 0f
+        offsetY = 0f
+    }
+}
+
+// Disable pager swipe when zoomed
+HorizontalPager(
+    state = pagerState,
+    userScrollEnabled = !currentZoomState.isZoomed
+) { page ->
+    // Content
+}
+```
+
+## Maps
+
+- Use Google Maps Compose
+- Group photos by location (geohash or distance threshold ~150m)
+- Update visible items when camera moves
+- Cluster mode for zoomed-out views (>10 items at zoom < 12)
+
+```kotlin
+// Location grouping
+fun groupByLocation(items: List<MediaItem>, thresholdMeters: Float = 150f): List<LocationGroup> {
+    // Use geohash or distance-based clustering
+}
+
+// Camera listener
+LaunchedEffect(cameraPositionState.isMoving) {
+    if (!cameraPositionState.isMoving) {
+        val bounds = cameraPositionState.projection?.visibleRegion?.latLngBounds
+        bounds?.let { viewModel.updateVisibleBounds(it) }
+    }
+}
+```
+
+## People Tab
+
+- Grid of person cards with circular face thumbnails
+- Show "Review Suggestions" banner for uncertain matches
+- Allow confirm/reject/merge actions
+- Persist user decisions as feedback
+
+```kotlin
+@Composable
+fun PersonCard(
+    person: PersonUiModel,
+    onClick: () -> Unit
+) {
+    Card(onClick = onClick) {
+        Column(horizontalAlignment = CenterHorizontally) {
+            // Circular face thumbnail
+            AsyncImage(
+                model = person.thumbnailUri,
+                modifier = Modifier
+                    .size(80.dp)
+                    .clip(CircleShape)
+            )
+            Text(person.name ?: "Unknown")
+            Text("${person.photoCount} photos", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+```
+
+## ViewModel State Pattern
+
+```kotlin
+@HiltViewModel
+class GalleryViewModel @Inject constructor(
+    private val getMediaItemsUseCase: GetMediaItemsUseCase
+) : ViewModel() {
+    
+    // Private mutable, public immutable
+    private val _uiState = MutableStateFlow<GalleryUiState>(GalleryUiState.Loading)
+    val uiState: StateFlow<GalleryUiState> = _uiState.asStateFlow()
+    
+    // Events for one-time actions
+    private val _events = MutableSharedFlow<GalleryEvent>()
+    val events: SharedFlow<GalleryEvent> = _events.asSharedFlow()
+}
+
+sealed class GalleryUiState {
+    object Loading : GalleryUiState()
+    data class Success(val items: List<MediaItem>) : GalleryUiState()
+    data class Error(val message: String) : GalleryUiState()
+}
+```
+
+## Image Loading with Coil
+
+```kotlin
+// ✅ GOOD: Proper sizing for thumbnails
+AsyncImage(
+    model = ImageRequest.Builder(LocalContext.current)
+        .data(item.uri)
+        .size(Size(thumbnailSize, thumbnailSize))
+        .crossfade(true)
+        .build(),
+    contentDescription = item.displayName,
+    modifier = Modifier.fillMaxSize()
+)
+
+// ❌ BAD: Loading full-size images
+AsyncImage(
+    model = item.uri,  // Loads full resolution!
+    contentDescription = item.displayName
+)
+```

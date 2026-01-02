@@ -1,0 +1,118 @@
+---
+description: Room database conventions and patterns
+globs: ["**/db/**/*.kt", "**/entity/**/*.kt", "**/dao/**/*.kt"]
+alwaysApply: false
+---
+
+# Room Database Rules
+
+## Entity Naming
+
+- **Tables**: snake_case (e.g., `face_embeddings`, `person_clusters`)
+- **Columns**: snake_case (e.g., `media_uri`, `created_at`)
+- **Entity classes**: PascalCase with `Entity` suffix (e.g., `FaceEmbeddingEntity`)
+
+## Annotations
+
+- Always use `@ColumnInfo(name = "...")` for column names
+- Use `@Index` for frequently queried columns
+- Define `@ForeignKey` relationships with appropriate `onDelete` actions
+
+## Entity Example
+
+```kotlin
+@Entity(
+    tableName = "face_embeddings",
+    foreignKeys = [
+        ForeignKey(
+            entity = PersonEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["person_id"],
+            onDelete = ForeignKey.SET_NULL
+        )
+    ],
+    indices = [
+        Index(value = ["media_uri"]),
+        Index(value = ["person_id"])
+    ]
+)
+data class FaceEmbeddingEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    
+    @ColumnInfo(name = "media_uri")
+    val mediaUri: String,
+    
+    @ColumnInfo(name = "person_id")
+    val personId: Long?,
+    
+    @ColumnInfo(name = "embedding_data")
+    val embeddingData: ByteArray,
+    
+    @ColumnInfo(name = "created_at")
+    val createdAt: LocalDateTime = LocalDateTime.now()
+)
+```
+
+## DAO Conventions
+
+- DAO interfaces: PascalCase with `Dao` suffix
+- Query methods: descriptive names (e.g., `getFacesByPersonId`, `getUncertainMatches`)
+- Use `Flow<List<T>>` for observable queries
+- Use suspend functions for one-shot operations
+
+## DAO Example
+
+```kotlin
+@Dao
+interface FaceClusterDao {
+    // ✅ Observable query with Flow
+    @Query("SELECT * FROM persons WHERE is_hidden = 0 ORDER BY name")
+    fun getAllVisiblePersons(): Flow<List<PersonEntity>>
+    
+    // ✅ One-shot query with suspend
+    @Query("SELECT * FROM face_embeddings WHERE id = :id")
+    suspend fun getFaceEmbeddingById(id: Long): FaceEmbeddingEntity?
+    
+    // ✅ Column aliasing for camelCase data classes
+    @Query("""
+        SELECT 
+            predicted_emotion AS predictedEmotion,
+            corrected_emotion AS correctedEmotion,
+            COUNT(*) AS count
+        FROM emotion_feedback
+        GROUP BY predicted_emotion, corrected_emotion
+    """)
+    suspend fun getEmotionConfusionMatrix(): List<EmotionConfusionEntry>
+}
+```
+
+## Migrations
+
+- **NEVER** use `fallbackToDestructiveMigration()` in production
+- Write explicit `Migration` objects for schema changes
+- Test migrations thoroughly
+
+## Type Converters
+
+```kotlin
+class Converters {
+    @TypeConverter
+    fun fromFloatArray(value: FloatArray?): ByteArray? {
+        return value?.let {
+            ByteBuffer.allocate(it.size * 4).apply {
+                asFloatBuffer().put(it)
+            }.array()
+        }
+    }
+    
+    @TypeConverter
+    fun toFloatArray(bytes: ByteArray?): FloatArray? {
+        return bytes?.let {
+            FloatArray(it.size / 4).also { arr ->
+                ByteBuffer.wrap(it).asFloatBuffer().get(arr)
+            }
+        }
+    }
+}
+```

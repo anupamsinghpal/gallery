@@ -1,0 +1,81 @@
+---
+description: Kotlin and Jetpack Compose coding conventions
+globs: ["**/*.kt"]
+alwaysApply: true
+---
+
+# Kotlin & Compose Conventions
+
+## Naming
+
+- **Files**: PascalCase matching primary class (e.g., `GalleryViewModel.kt`)
+- **Functions**: camelCase (e.g., `loadMediaItems()`)
+- **Constants**: SCREAMING_SNAKE_CASE in companion objects
+- **Package names**: lowercase, no underscores
+
+## Compose
+
+- Composable functions: PascalCase (e.g., `GalleryScreen`, `MediaThumbnail`)
+- State hoisting: lift state to the lowest common ancestor
+- Use `remember` and `derivedStateOf` appropriately
+- Prefer `LaunchedEffect` for side effects, `SideEffect` for non-suspend
+- Use `Material3` components exclusively
+
+## State Hoisting Example
+
+```kotlin
+// ✅ GOOD: State hoisted to caller
+@Composable
+fun MediaThumbnail(
+    item: MediaItem,
+    isSelected: Boolean,
+    onSelect: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    // Stateless composable
+}
+
+// ❌ BAD: State buried inside child
+@Composable
+fun MediaThumbnail(item: MediaItem) {
+    var isSelected by remember { mutableStateOf(false) } // Hard to manage!
+}
+```
+
+## Coroutines & Flow
+
+- Use `viewModelScope` in ViewModels
+- Repository methods return `Flow<T>` for observable data
+- Use `StateFlow` for state, `SharedFlow` for events
+- Handle exceptions with `catch` operator or `try-catch` in coroutines
+- Use `Dispatchers.IO` for disk/network, `Dispatchers.Default` for CPU-intensive
+
+## Null Safety
+
+- Avoid `!!` operator; use `?.let`, `?:`, or explicit null checks
+- Use `requireNotNull()` only when null is a programming error
+
+```kotlin
+// ✅ GOOD: Safe null handling
+val displayName = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+    .takeIf { it >= 0 }
+    ?.let { cursor.getString(it) }
+    ?: "Unknown"
+
+// ❌ BAD: Force unwrap
+val name = item!!.name
+```
+
+## Modifier Order
+
+```kotlin
+// ✅ GOOD: Logical modifier order
+Box(
+    modifier = Modifier
+        .fillMaxWidth()
+        .padding(16.dp)
+        .clip(RoundedCornerShape(8.dp))
+        .background(Color.White)
+        .clickable { onClick() }
+)
+```

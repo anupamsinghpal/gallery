@@ -1,0 +1,166 @@
+---
+description: Common pitfalls to avoid and best practices to follow
+globs: ["**/*.kt"]
+alwaysApply: true
+---
+
+# Best Practices & Common Pitfalls
+
+## ❌ DON'T
+
+### Architecture
+- Import Android classes in domain layer
+- Use `LiveData` (use `StateFlow` instead)
+- Create circular dependencies between layers
+- Put business logic in ViewModels (use Use Cases)
+
+### Kotlin
+- Use `!!` operator (use `?.let`, `?:`, or explicit null checks)
+- Hardcode strings (use `strings.xml`)
+- Ignore compiler warnings
+- Use var when val suffices
+
+### Room
+- Skip null checks on MediaStore columns
+- Use `fallbackToDestructiveMigration()` in production
+- Put camelCase names without `@ColumnInfo` aliases
+
+### Compose
+- Store raw bitmaps in state (use URIs + Coil)
+- Create composables without proper keys in lists
+- Call suspend functions directly in composables
+- Modify state during composition
+
+### Coroutines
+- Use blocking calls on main thread
+- Ignore exceptions in coroutines
+- Launch coroutines without proper scope
+- Use `GlobalScope`
+
+### General
+- Ignore permission denials
+- Store sensitive data in SharedPreferences unencrypted
+- Log sensitive information in production
+
+## ✅ DO
+
+### Architecture
+- Keep domain layer pure Kotlin
+- Define repository interfaces in domain
+- Implement repositories in data layer
+- Use sealed classes for UI states
+
+### Kotlin
+- Use `StateFlow` for reactive state
+- Use `?.let`, `?:`, `takeIf`, `takeUnless` for null handling
+- Prefer immutability (val over var)
+- Use data classes for models
+
+### Room
+- Externalize all user-facing strings to `strings.xml`
+- Use `@ColumnInfo(name = "snake_case")` for columns
+- Write explicit migrations for schema changes
+- Use Flow for observable queries
+
+### Compose
+- Use Coil for image loading with caching
+- Provide stable keys for LazyColumn/Grid items
+- Use `remember` with appropriate keys
+- Follow Material 3 design guidelines
+
+### Coroutines
+- Use `viewModelScope` in ViewModels
+- Handle errors with `catch` operator
+- Use appropriate dispatchers (IO, Default, Main)
+- Cancel jobs when no longer needed
+
+### General
+- Provide helpful messages on permission denial
+- Validate GPS coordinates before use
+- Test edge cases (empty lists, null data)
+- Document public APIs
+
+## Code Examples
+
+### Null Handling
+
+```kotlin
+// ❌ BAD
+val name = item!!.name
+val data = cursor.getString(index)
+
+// ✅ GOOD
+val name = item?.name ?: "Unknown"
+val data = index.takeIf { it >= 0 }?.let { cursor.getString(it) }
+```
+
+### State Management
+
+```kotlin
+// ❌ BAD: LiveData
+private val _state = MutableLiveData<State>()
+val state: LiveData<State> = _state
+
+// ✅ GOOD: StateFlow
+private val _state = MutableStateFlow<State>(State.Loading)
+val state: StateFlow<State> = _state.asStateFlow()
+```
+
+### Error Handling
+
+```kotlin
+// ❌ BAD: Swallowing exceptions
+try {
+    doSomething()
+} catch (e: Exception) {
+    // Silent failure
+}
+
+// ✅ GOOD: Proper error handling
+try {
+    doSomething()
+} catch (e: IOException) {
+    _state.value = State.Error("Network error: ${e.message}")
+    Log.e(TAG, "Failed to do something", e)
+}
+```
+
+### Coroutine Scope
+
+```kotlin
+// ❌ BAD: GlobalScope
+GlobalScope.launch {
+    doWork()
+}
+
+// ✅ GOOD: Proper scope
+viewModelScope.launch {
+    doWork()
+}
+```
+
+### List Keys
+
+```kotlin
+// ❌ BAD: No key (poor performance)
+items(mediaItems) { item ->
+    MediaThumbnail(item)
+}
+
+// ✅ GOOD: Stable key
+items(
+    items = mediaItems,
+    key = { it.id }
+) { item ->
+    MediaThumbnail(item)
+}
+```
+
+## Performance Checklist
+
+- [ ] Images sized appropriately for display
+- [ ] Lists use stable keys
+- [ ] Heavy operations on background threads
+- [ ] No memory leaks (release resources)
+- [ ] Pagination for large data sets
+- [ ] Efficient database queries (indexed columns)

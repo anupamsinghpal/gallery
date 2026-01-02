@@ -1,0 +1,60 @@
+---
+description: Clean Architecture and MVVM patterns for Smart Gallery Android app
+globs: ["**/*.kt"]
+alwaysApply: true
+---
+
+# Architecture Rules
+
+## Clean Architecture Layers
+
+```
+presentation/ → UI (Compose screens, ViewModels)
+domain/       → Business logic (Use cases, domain models, repository interfaces)
+data/         → Data layer (Repository implementations, Room, MediaStore)
+ml/           → ML abstractions and implementations
+sync/         → Future server sync (stubs for now)
+di/           → Hilt dependency injection modules
+```
+
+## Layer Dependencies (STRICT)
+
+- `presentation` → `domain` (allowed)
+- `domain` → nothing (pure Kotlin, no Android imports except annotations)
+- `data` → `domain` (implements repository interfaces)
+- `ml` → `domain` (for models), `data` (for Room storage)
+- **NEVER**: `domain` → `data` or `domain` → `presentation`
+
+## MVVM Pattern
+
+- ViewModels expose `StateFlow` for UI state, never `LiveData`
+- Use `sealed class` or `sealed interface` for UI states
+- ViewModels should NOT hold references to Context, Views, or Activities
+- Use Hilt `@HiltViewModel` for all ViewModels
+
+## Package Structure
+
+```
+com.smartgallery/
+├── app/                    → Application class
+├── data/
+│   ├── local/
+│   │   ├── db/            → Room (entities, DAOs, database)
+│   │   └── mediastore/    → MediaStore data source
+│   └── repository/        → Repository implementations
+├── di/                     → Hilt modules
+├── domain/
+│   ├── model/             → Domain models (MediaItem, etc.)
+│   ├── repository/        → Repository interfaces
+│   └── usecase/           → Use cases
+├── ml/                     → ML interfaces and implementations
+├── presentation/
+│   ├── gallery/           → Gallery screen
+│   ├── viewer/            → Viewer screen
+│   ├── map/               → Map screen
+│   ├── people/            → People/faces screen
+│   ├── navigation/        → Navigation graph
+│   └── theme/             → Compose theme
+├── sync/                   → Sync manager (stubs)
+└── util/                   → Utilities and extensions
+```
