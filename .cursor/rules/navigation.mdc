@@ -1,0 +1,450 @@
+---
+description: Modern Jetpack Compose Navigation patterns with type safety
+globs: ["**/navigation/**/*.kt", "**/presentation/**/*.kt"]
+alwaysApply: false
+---
+
+# Modern Navigation Patterns
+
+## Type-Safe Navigation with Serialization
+
+### Define Destinations
+
+```kotlin
+// ✅ GOOD: Sealed interface for type-safe routes
+sealed interface Screen {
+    @Serializable
+    data object Gallery : Screen
+
+    @Serializable
+    data object Albums : Screen
+
+    @Serializable
+    data object Map : Screen
+
+    @Serializable
+    data object People : Screen
+
+    @Serializable
+    data class Viewer(
+        val mediaId: Long,
+        val albumId: Long? = null
+    ) : Screen
+
+    @Serializable
+    data class AlbumDetails(
+        val albumId: Long,
+        val albumName: String
+    ) : Screen
+
+    @Serializable
+    data class PersonDetails(
+        val personId: Long
+    ) : Screen
+}
+```
+
+### Navigation Setup
+
+```kotlin
+// ✅ GOOD: Type-safe navigation with new APIs
+@Composable
+fun NavGraph(
+    navController: NavHostController = rememberNavController()
+) {
+    NavHost(
+        navController = navController,
+        startDestination = Screen.Gallery
+    ) {
+        composable<Screen.Gallery> {
+            GalleryScreen(
+                onNavigateToViewer = { mediaId ->
+                    navController.navigate(Screen.Viewer(mediaId))
+                },
+                onNavigateToAlbum = { albumId, albumName ->
+                    navController.navigate(Screen.AlbumDetails(albumId, albumName))
+                }
+            )
+        }
+
+        composable<Screen.Viewer> { backStackEntry ->
+            val viewer: Screen.Viewer = backStackEntry.toRoute()
+            ViewerScreen(
+                mediaId = viewer.mediaId,
+                onNavigateBack = { navController.navigateUp() }
+            )
+        }
+
+        composable<Screen.AlbumDetails>(
+            enterTransition = {
+                slideIntoContainer(
+                    towards = AnimatedContentTransitionScope.SlideDirection.Start,
+                    animationSpec = tween(300)
+                )
+            },
+            exitTransition = {
+                slideOutOfContainer(
+                    towards = AnimatedContentTransitionScope.SlideDirection.End,
+                    animationSpec = tween(300)
+                )
+            }
+        ) { backStackEntry ->
+            val albumDetails: Screen.AlbumDetails = backStackEntry.toRoute()
+            AlbumDetailsScreen(
+                albumId = albumDetails.albumId,
+                albumName = albumDetails.albumName,
+                onNavigateBack = { navController.navigateUp() }
+            )
+        }
+    }
+}
+```
+
+## Bottom Navigation
+
+```kotlin
+// ✅ GOOD: Bottom navigation with state
+@Composable
+fun MainScreen() {
+    val navController = rememberNavController()
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+
+    Scaffold(
+        bottomBar = {
+            if (shouldShowBottomBar(currentRoute)) {
+                NavigationBar {
+                    BottomNavItem.entries.forEach { item ->
+                        NavigationBarItem(
+                            icon = { Icon(item.icon, contentDescription = null) },
+                            label = { Text(stringResource(item.labelRes)) },
+                            selected = currentRoute?.startsWith(item.route::class.qualifiedName ?: "") == true,
+                            onClick = {
+                                navController.navigate(item.route) {
+                                    popUpTo(Screen.Gallery) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    ) { paddingValues ->
+        NavHost(
+            navController = navController,
+            startDestination = Screen.Gallery,
+            modifier = Modifier.padding(paddingValues)
+        ) {
+            // Graph definitions
+        }
+    }
+}
+
+enum class BottomNavItem(
+    val route: Screen,
+    val icon: ImageVector,
+    @StringRes val labelRes: Int
+) {
+    GALLERY(Screen.Gallery, Icons.Default.Photo, R.string.tab_gallery),
+    ALBUMS(Screen.Albums, Icons.Default.PhotoAlbum, R.string.tab_albums),
+    MAP(Screen.Map, Icons.Default.Map, R.string.tab_map),
+    PEOPLE(Screen.People, Icons.Default.Person, R.string.tab_people)
+}
+
+fun shouldShowBottomBar(route: String?): Boolean {
+    return route in setOf(
+        Screen.Gallery::class.qualifiedName,
+        Screen.Albums::class.qualifiedName,
+        Screen.Map::class.qualifiedName,
+        Screen.People::class.qualifiedName
+    )
+}
+```
+
+## Deep Links
+
+```kotlin
+// ✅ GOOD: Deep link support
+NavHost(navController, startDestination = Screen.Gallery) {
+    composable<Screen.Viewer>(
+        deepLinks = listOf(
+            navDeepLink<Screen.Viewer>(
+                basePath = "smartgallery://viewer"
+            )
+        )
+    ) { backStackEntry ->
+        val viewer: Screen.Viewer = backStackEntry.toRoute()
+        ViewerScreen(mediaId = viewer.mediaId)
+    }
+}
+
+// Manifest
+// <intent-filter>
+//     <action android:name="android.intent.action.VIEW" />
+//     <category android:name="android.intent.category.DEFAULT" />
+//     <category android:name="android.intent.category.BROWSABLE" />
+//     <data android:scheme="smartgallery" android:host="viewer" />
+// </intent-filter>
+```
+
+## Nested Navigation
+
+```kotlin
+// ✅ GOOD: Nested navigation graphs
+fun NavGraphBuilder.settingsGraph(navController: NavController) {
+    navigation<Screen.Settings>(
+        startDestination = Screen.SettingsMain
+    ) {
+        composable<Screen.SettingsMain> {
+            SettingsMainScreen(
+                onNavigateToPrivacy = {
+                    navController.navigate(Screen.SettingsPrivacy)
+                }
+            )
+        }
+
+        composable<Screen.SettingsPrivacy> {
+            PrivacySettingsScreen(
+                onNavigateBack = { navController.navigateUp() }
+            )
+        }
+    }
+}
+```
+
+## Navigation Testing
+
+```kotlin
+// ✅ GOOD: Test navigation behavior
+@RunWith(AndroidJUnit4::class)
+class NavigationTest {
+
+    @get:Rule
+    val composeTestRule = createAndroidComposeRule<ComponentActivity>()
+
+    private lateinit var navController: TestNavHostController
+
+    @Before
+    fun setup() {
+        composeTestRule.setContent {
+            navController = TestNavHostController(LocalContext.current).apply {
+                navigatorProvider.addNavigator(ComposeNavigator())
+            }
+            NavGraph(navController = navController)
+        }
+    }
+
+    @Test
+    fun navHost_verifyStartDestination() {
+        composeTestRule.runOnUiThread {
+            assertEquals(
+                Screen.Gallery::class.qualifiedName,
+                navController.currentBackStackEntry?.destination?.route
+            )
+        }
+    }
+
+    @Test
+    fun navHost_navigateToViewer() {
+        composeTestRule.runOnUiThread {
+            navController.navigate(Screen.Viewer(mediaId = 123L))
+        }
+
+        composeTestRule.runOnUiThread {
+            val route = navController.currentBackStackEntry?.destination?.route
+            assertTrue(route?.startsWith(Screen.Viewer::class.qualifiedName ?: "") == true)
+        }
+    }
+
+    @Test
+    fun navHost_navigateUpFromViewer() {
+        composeTestRule.runOnUiThread {
+            navController.navigate(Screen.Viewer(mediaId = 123L))
+            navController.navigateUp()
+        }
+
+        composeTestRule.runOnUiThread {
+            assertEquals(
+                Screen.Gallery::class.qualifiedName,
+                navController.currentBackStackEntry?.destination?.route
+            )
+        }
+    }
+}
+```
+
+## Shared Element Transitions (Experimental)
+
+```kotlin
+// ✅ GOOD: Shared element transitions for smooth navigation
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+fun NavGraph(navController: NavHostController) {
+    SharedTransitionLayout {
+        NavHost(navController, startDestination = Screen.Gallery) {
+            composable<Screen.Gallery> {
+                GalleryScreen(
+                    animatedVisibilityScope = this,
+                    onMediaClick = { mediaId ->
+                        navController.navigate(Screen.Viewer(mediaId))
+                    }
+                )
+            }
+
+            composable<Screen.Viewer> { backStackEntry ->
+                val viewer: Screen.Viewer = backStackEntry.toRoute()
+                ViewerScreen(
+                    mediaId = viewer.mediaId,
+                    animatedVisibilityScope = this
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+fun SharedTransitionScope.MediaThumbnail(
+    item: MediaItem,
+    animatedVisibilityScope: AnimatedVisibilityScope,
+    onClick: () -> Unit
+) {
+    AsyncImage(
+        model = item.uri,
+        contentDescription = item.displayName,
+        modifier = Modifier
+            .sharedElement(
+                rememberSharedContentState(key = "media-${item.id}"),
+                animatedVisibilityScope = animatedVisibilityScope
+            )
+            .clickable(onClick = onClick)
+    )
+}
+```
+
+## ViewModel Navigation
+
+```kotlin
+// ✅ GOOD: Navigation events from ViewModel
+@HiltViewModel
+class GalleryViewModel @Inject constructor(
+    private val savedStateHandle: SavedStateHandle
+) : ViewModel() {
+
+    private val _navigationEvents = MutableSharedFlow<NavigationEvent>()
+    val navigationEvents = _navigationEvents.asSharedFlow()
+
+    sealed interface NavigationEvent {
+        data class NavigateToViewer(val mediaId: Long) : NavigationEvent
+        data class NavigateToAlbum(val albumId: Long) : NavigationEvent
+        data object NavigateBack : NavigationEvent
+    }
+
+    fun onMediaItemClick(item: MediaItem) {
+        viewModelScope.launch {
+            _navigationEvents.emit(NavigationEvent.NavigateToViewer(item.id))
+        }
+    }
+}
+
+// In Screen
+@Composable
+fun GalleryScreen(
+    viewModel: GalleryViewModel = hiltViewModel(),
+    navController: NavController
+) {
+    LaunchedEffect(Unit) {
+        viewModel.navigationEvents.collect { event ->
+            when (event) {
+                is NavigationEvent.NavigateToViewer -> {
+                    navController.navigate(Screen.Viewer(event.mediaId))
+                }
+                is NavigationEvent.NavigateToAlbum -> {
+                    navController.navigate(Screen.AlbumDetails(event.albumId, ""))
+                }
+                NavigationEvent.NavigateBack -> {
+                    navController.navigateUp()
+                }
+            }
+        }
+    }
+
+    // UI content
+}
+```
+
+## Back Stack Management
+
+```kotlin
+// ✅ GOOD: Clear back stack on logout
+fun NavController.navigateToLogin() {
+    navigate(Screen.Login) {
+        popUpTo(0) { inclusive = true }
+        launchSingleTop = true
+    }
+}
+
+// ✅ GOOD: Single top for tabs
+fun NavController.navigateToTab(screen: Screen) {
+    navigate(screen) {
+        popUpTo(Screen.Gallery) {
+            saveState = true
+        }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
+
+// ✅ GOOD: Handle system back
+@Composable
+fun HandleSystemBack(navController: NavController) {
+    BackHandler(enabled = navController.previousBackStackEntry != null) {
+        navController.navigateUp()
+    }
+}
+```
+
+## Navigation Arguments Best Practices
+
+```kotlin
+// ✅ GOOD: Use data classes for complex arguments
+@Serializable
+data class MediaViewerArgs(
+    val mediaId: Long,
+    val albumId: Long? = null,
+    val position: Int = 0,
+    val transitionName: String? = null
+)
+
+composable<Screen.Viewer> { backStackEntry ->
+    val args: Screen.Viewer = backStackEntry.toRoute()
+    ViewerScreen(args = args)
+}
+
+// ❌ AVOID: Too many separate parameters
+// route = "viewer/{id}/{albumId}/{position}/{name}"
+```
+
+## Best Practices Summary
+
+✅ **DO**:
+- Use type-safe navigation with serialization
+- Pass only necessary data in arguments
+- Handle navigation events from ViewModel
+- Use proper transition animations
+- Test navigation flows
+- Clear back stack when appropriate
+- Save and restore state for tabs
+
+❌ **DON'T**:
+- Navigate directly in composables (use callbacks)
+- Pass large objects in arguments
+- Forget to handle back button
+- Create circular navigation loops
+- Use string-based routes (use type-safe routes)
+- Navigate in ViewModel (emit events instead)
+

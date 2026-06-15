@@ -1,81 +1,343 @@
 ---
-description: Kotlin and Jetpack Compose coding conventions
+description: Modern Kotlin and Jetpack Compose coding conventions
 globs: ["**/*.kt"]
 alwaysApply: true
 ---
 
-# Kotlin & Compose Conventions
+# Kotlin & Compose Modern Conventions
 
-## Naming
+## Naming Conventions
 
 - **Files**: PascalCase matching primary class (e.g., `GalleryViewModel.kt`)
+- **Composables**: PascalCase (e.g., `GalleryScreen`, `MediaThumbnail`)
 - **Functions**: camelCase (e.g., `loadMediaItems()`)
 - **Constants**: SCREAMING_SNAKE_CASE in companion objects
+- **Private properties**: camelCase with underscore prefix for state (e.g., `_uiState`)
 - **Package names**: lowercase, no underscores
 
-## Compose
+## Modern Compose Patterns
 
-- Composable functions: PascalCase (e.g., `GalleryScreen`, `MediaThumbnail`)
-- State hoisting: lift state to the lowest common ancestor
-- Use `remember` and `derivedStateOf` appropriately
-- Prefer `LaunchedEffect` for side effects, `SideEffect` for non-suspend
-- Use `Material3` components exclusively
-
-## State Hoisting Example
+### State Management
 
 ```kotlin
-// ✅ GOOD: State hoisted to caller
+// ✅ GOOD: Modern state hoisting with sealed interface
+@Composable
+fun GalleryScreen(
+    viewModel: GalleryViewModel = hiltViewModel()
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val mediaItems by viewModel.mediaItems.collectAsLazyPagingItems()
+
+    LaunchedEffect(Unit) {
+        viewModel.events.collect { event ->
+            when (event) {
+                is GalleryEvent.ShowToast -> // Handle
+                is GalleryEvent.NavigateToViewer -> // Handle
+            }
+        }
+    }
+
+    GalleryContent(
+        uiState = uiState,
+        mediaItems = mediaItems,
+        onAction = viewModel::onAction
+    )
+}
+
+@Composable
+private fun GalleryContent(
+    uiState: GalleryUiState,
+    mediaItems: LazyPagingItems<MediaItem>,
+    onAction: (GalleryAction) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    // Stateless UI
+}
+```
+
+### Prefer Sealed Interfaces over Sealed Classes
+
+```kotlin
+// ✅ GOOD: Sealed interface (more flexible, can implement multiple interfaces)
+sealed interface UiState {
+    data object Loading : UiState
+    data class Success(val data: List<Item>) : UiState
+    data class Error(val message: String) : UiState
+}
+
+// ❌ AVOID: Sealed class (less flexible)
+sealed class UiState {
+    object Loading : UiState()
+    data class Success(val data: List<Item>) : UiState()
+}
+```
+
+### State Hoisting Best Practices
+
+```kotlin
+// ✅ GOOD: State hoisted with lambda callbacks
 @Composable
 fun MediaThumbnail(
     item: MediaItem,
     isSelected: Boolean,
-    onSelect: () -> Unit,
+    onSelect: (MediaItem) -> Unit,
+    onLongPress: (MediaItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Stateless composable
+    Box(
+        modifier = modifier
+            .combinedClickable(
+                onClick = { onSelect(item) },
+                onLongClick = { onLongPress(item) }
+            )
+    ) {
+        // Content
+    }
 }
 
-// ❌ BAD: State buried inside child
+// ❌ BAD: State managed internally
 @Composable
 fun MediaThumbnail(item: MediaItem) {
-    var isSelected by remember { mutableStateOf(false) } // Hard to manage!
+    var isSelected by remember { mutableStateOf(false) }
+    // Cannot coordinate with parent!
 }
 ```
 
-## Coroutines & Flow
+## Coroutines & Flow Modern Patterns
 
-- Use `viewModelScope` in ViewModels
-- Repository methods return `Flow<T>` for observable data
-- Use `StateFlow` for state, `SharedFlow` for events
-- Handle exceptions with `catch` operator or `try-catch` in coroutines
-- Use `Dispatchers.IO` for disk/network, `Dispatchers.Default` for CPU-intensive
-
-## Null Safety
-
-- Avoid `!!` operator; use `?.let`, `?:`, or explicit null checks
-- Use `requireNotNull()` only when null is a programming error
+### ViewModel Scope Management
 
 ```kotlin
-// ✅ GOOD: Safe null handling
+@HiltViewModel
+class GalleryViewModel @Inject constructor(
+    private val getMediaItemsUseCase: GetMediaItemsUseCase
+) : ViewModel() {
+
+    // ✅ Use viewModelScope for ViewModel coroutines
+    fun loadMedia() {
+        viewModelScope.launch {
+            _uiState.value = UiState.Loading
+
+            getMediaItemsUseCase()
+                .catch { e -> _uiState.value = UiState.Error(e.message ?: "Unknown error") }
+                .collect { items -> _uiState.value = UiState.Success(items) }
+        }
+    }
+
+    // ✅ Use stateIn for shared Flow
+    val mediaItems: StateFlow<List<MediaItem>> =
+        getMediaItemsUseCase()
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000),
+                initialValue = emptyList()
+            )
+}
+```
+
+### Dispatcher Selection
+
+```kotlin
+// ✅ GOOD: Appropriate dispatcher usage
+class MediaRepositoryImpl @Inject constructor(
+    private val mediaStoreDataSource: MediaStoreDataSource,
+    @IoDispatcher private val ioDispatcher: CoroutineDispatcher
+) : MediaRepository {
+
+    override suspend fun loadMediaMetadata(uri: Uri): MediaMetadata =
+        withContext(ioDispatcher) {
+            // Disk I/O operations
+        }
+
+    override suspend fun processImage(bitmap: Bitmap): ProcessedImage =
+        withContext(Dispatchers.Default) {
+            // CPU-intensive operations
+        }
+}
+
+// ❌ BAD: Using Main dispatcher for blocking operations
+suspend fun loadData() = withContext(Dispatchers.Main) {
+    // Blocking I/O - will freeze UI!
+}
+```
+
+## Null Safety Modern Patterns
+
+```kotlin
+// ✅ GOOD: Comprehensive null handling
 val displayName = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
     .takeIf { it >= 0 }
     ?.let { cursor.getString(it) }
     ?: "Unknown"
 
+// ✅ GOOD: Null-safe collections
+val validItems = items?.filterNotNull() ?: emptyList()
+
+// ✅ GOOD: Elvis with return
+val user = repository.getUser() ?: return Result.failure("User not found")
+
 // ❌ BAD: Force unwrap
-val name = item!!.name
+val name = item!!.name  // Dangerous!
+
+// ❌ BAD: Nested null checks
+if (item != null) {
+    if (item.name != null) {
+        // Use item.name
+    }
+}
 ```
 
-## Modifier Order
+## Compose Modifiers Best Practices
+
+### Modifier Order (matters for behavior)
 
 ```kotlin
-// ✅ GOOD: Logical modifier order
+// ✅ GOOD: Correct order
 Box(
     modifier = Modifier
-        .fillMaxWidth()
-        .padding(16.dp)
-        .clip(RoundedCornerShape(8.dp))
-        .background(Color.White)
-        .clickable { onClick() }
+        .size(100.dp)           // 1. Size
+        .padding(16.dp)         // 2. Padding
+        .background(Color.Blue) // 3. Background
+        .border(2.dp, Color.Red) // 4. Border
+        .clickable { }          // 5. Interactions
+)
+
+// ❌ BAD: Wrong order (padding outside background)
+Box(
+    modifier = Modifier
+        .background(Color.Blue)
+        .padding(16.dp)  // This creates padding outside background!
 )
 ```
+
+### Modifier Parameter
+
+```kotlin
+// ✅ GOOD: Accept modifier parameter (last, with default)
+@Composable
+fun CustomCard(
+    title: String,
+    modifier: Modifier = Modifier  // Always last parameter with default
+) {
+    Card(modifier = modifier) {
+        Text(title)
+    }
+}
+
+// ❌ BAD: No modifier parameter
+@Composable
+fun CustomCard(title: String) {
+    Card {  // Cannot customize from caller!
+        Text(title)
+    }
+}
+```
+
+## Performance Best Practices
+
+### Remember with Keys
+
+```kotlin
+// ✅ GOOD: Remember with appropriate keys
+@Composable
+fun MediaGrid(items: List<MediaItem>) {
+    val listState = rememberLazyGridState()
+
+    val groupedItems = remember(items) {
+        items.groupBy { it.dateAdded }
+    }
+
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (!listState.isScrollInProgress) {
+            // Expensive operation only when scroll stops
+        }
+    }
+}
+
+// ❌ BAD: No keys (recomputes unnecessarily)
+val groupedItems = remember {
+    items.groupBy { it.dateAdded }
+}
+```
+
+### Derivation vs Remember
+
+```kotlin
+// ✅ GOOD: Use derivedStateOf for computed values
+@Composable
+fun MediaGrid(items: List<MediaItem>) {
+    val visibleItemCount by remember {
+        derivedStateOf {
+            listState.layoutInfo.visibleItemsInfo.size
+        }
+    }
+}
+
+// ❌ AVOID: Recalculating in composition
+@Composable
+fun MediaGrid(items: List<MediaItem>) {
+    val visibleItemCount = listState.layoutInfo.visibleItemsInfo.size
+    // Triggers recomposition on every frame!
+}
+```
+
+## Material 3 Design
+
+```kotlin
+// ✅ GOOD: Use Material 3 components exclusively
+@Composable
+fun ModernCard(item: MediaItem) {
+    Card(
+        onClick = { },
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant
+        ),
+        shape = MaterialTheme.shapes.medium
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+// ❌ AVOID: Material 2 or hardcoded colors
+Card(backgroundColor = Color(0xFFE0E0E0)) { }
+```
+
+## Side Effects
+
+```kotlin
+// ✅ GOOD: LaunchedEffect for suspend functions
+@Composable
+fun MediaViewer(itemId: Long, viewModel: ViewerViewModel) {
+    LaunchedEffect(itemId) {
+        viewModel.loadMedia(itemId)
+    }
+}
+
+// ✅ GOOD: DisposableEffect for resource cleanup
+@Composable
+fun VideoPlayer(uri: Uri) {
+    val player = remember { ExoPlayer.Builder(context).build() }
+
+    DisposableEffect(uri) {
+        player.setMediaItem(MediaItem.fromUri(uri))
+        player.prepare()
+
+        onDispose {
+            player.release()
+        }
+    }
+}
+
+// ❌ BAD: Direct suspend call in composition
+@Composable
+fun MediaViewer(itemId: Long, viewModel: ViewerViewModel) {
+    viewModel.loadMedia(itemId)  // Compilation error!
+}
+```
+

@@ -1,5 +1,5 @@
 ---
-description: Smart Gallery project overview and context
+description: Smart Gallery project overview and modern context
 globs: []
 alwaysApply: true
 ---
@@ -8,52 +8,177 @@ alwaysApply: true
 
 ## What is Smart Gallery?
 
-A production-grade Android gallery app with AI-powered features, built with Kotlin and Jetpack Compose. The app is **privacy-first** - all data stays on device by default, with optional encrypted sync.
+A production-grade Android gallery app with AI-powered features, built with modern Kotlin and Jetpack Compose. The app is **privacy-first** - all data stays on device by default, with optional encrypted sync.
 
 ## Core Features
 
-1. **Gallery Grid**: Browse photos/videos from device storage
+1. **Gallery Grid**: Browse photos/videos from device storage with infinite scroll
 2. **Media Viewer**: Full-screen viewing with pinch-to-zoom, swipe navigation
 3. **Metadata Sheet**: EXIF data, GPS, file info with copy action
 4. **Map Mode**: Location-based photo grouping with Google Maps
-5. **People Tab**: Face detection, clustering, person identification
-6. **Future**: Age estimation, emotion recognition, server sync
+5. **Albums**: Browse and manage photo albums/folders
+6. **People Tab**: Face detection, clustering, person identification
+7. **AI Predictions**: Age estimation and emotion recognition with calibration
 
-## Tech Stack
+## Modern Tech Stack
 
-| Component | Technology |
-|-----------|------------|
-| Language | Kotlin |
-| UI | Jetpack Compose + Material 3 |
-| Architecture | Clean Architecture + MVVM |
-| DI | Hilt |
-| Database | Room |
-| Async | Coroutines + Flow |
-| Image Loading | Coil |
-| Video | Media3 ExoPlayer |
-| Maps | Google Maps Compose |
-| ML | TensorFlow Lite (pluggable) |
+| Component | Technology | Version |
+|-----------|------------|---------|
+| Language | Kotlin | 1.9+ |
+| UI | Jetpack Compose + Material 3 | Latest |
+| Architecture | Clean Architecture + MVVM + UDF | - |
+| DI | Hilt | 2.48+ |
+| Database | Room with encryption support | 2.6+ |
+| Async | Coroutines + Flow | 1.7+ |
+| Image Loading | Coil 3 | 3.0+ |
+| Video | Media3 ExoPlayer | 1.2+ |
+| Maps | Google Maps Compose | 4.3+ |
+| ML | TensorFlow Lite (pluggable) | 2.14+ |
+| Navigation | Compose Navigation (Type-safe) | Latest |
+| Testing | JUnit, Turbine, MockK, Compose Test | - |
+
+## Architecture Principles
+
+### 1. Clean Architecture Layers
+```
+Presentation (Compose + ViewModels)
+    ↓
+Domain (Use Cases + Interfaces)
+    ↑
+Data (Repositories + Data Sources)
+```
+
+### 2. Modern MVVM with UDF
+- ViewModels expose `StateFlow` for state
+- `SharedFlow` for one-time events
+- Sealed interfaces for type-safe states
+- Single action handler pattern
+
+### 3. Reactive Programming
+- Kotlin Flow throughout
+- `stateIn` and `shareIn` for hot flows
+- Lifecycle-aware collection with `collectAsStateWithLifecycle`
+- Proper backpressure handling
+
+### 4. Type-Safe Navigation
+- Serializable route objects
+- No string-based navigation
+- Deep link support
+- Shared element transitions
 
 ## Project Status
 
 - ✅ Iteration 1: Gallery + Viewer + Metadata
-- ✅ Iteration 2: Map Mode + Location grouping
-- ✅ Iteration 3: Moments (basic)
+- ✅ Iteration 2: Map Mode + Location grouping + Albums
+- ✅ Iteration 3: Moments (time-based grouping)
 - ✅ Iteration 4: People tab + Face clustering
-- ⏳ Iteration 5: Age + Emotion modules
-- ⏳ Iteration 6: Settings + Privacy + Sync
+- ✅ Iteration 5: Age + Emotion recognition with calibration
+- ⏳ Iteration 6: Settings + Privacy controls + Encrypted sync
 
 ## Key Design Decisions
 
 1. **Privacy-First**: No data leaves device without explicit consent
-2. **Pluggable ML**: Interfaces allow swapping TFLite/ONNX backends
-3. **No Fake Training**: Only embedding storage, clustering, threshold tuning
-4. **Clean Architecture**: Strict layer separation for testability
+2. **Pluggable ML**: Interfaces allow swapping TFLite/ONNX/MediaPipe backends
+3. **No Model Training**: Only embedding storage, clustering, statistical calibration
+4. **Clean Architecture**: Strict layer separation for testability and maintainability
 5. **Offline-First**: Full functionality without network
+6. **Type Safety**: Sealed interfaces, serializable routes, strong typing throughout
+7. **Performance**: Image sampling, pagination, indexed queries, stable keys
+8. **Security**: Encrypted storage, certificate pinning, input validation
 
-## Documentation
+## Code Quality Standards
 
-- `README.md` - Setup, features, run instructions
-- `ARCHITECTURE.md` - System design, data flow
-- `CODING_STANDARDS.md` - Detailed code patterns
-- `.cursor/rules/` - AI assistant rules (this directory)
+### Testing
+- 80%+ unit test coverage target
+- Integration tests for critical flows
+- Compose UI tests for main screens
+- Turbine for Flow testing
+- MockK for mocking dependencies
+
+### Performance
+- Image size optimization with Coil
+- LazyGrid stable keys
+- Room indexed columns
+- Manual pagination for compatibility
+- Bitmap recycling
+
+### Security
+- EncryptedSharedPreferences for sensitive data
+- Certificate pinning for APIs
+- Input validation and sanitization
+- No PII in production logs
+- ProGuard/R8 obfuscation
+
+## Documentation Structure
+
+| Document | Purpose |
+|----------|---------|
+| `README.md` | Setup, features, run instructions |
+| `ARCHITECTURE.md` | System design, data flow diagrams |
+| `CODING_STANDARDS.md` | Detailed code patterns and conventions |
+| `.cursor/rules/` | AI assistant rules (this directory) |
+
+## Cursor Rules Overview
+
+| Rule File | Applies To | Purpose |
+|-----------|------------|---------|
+| `project-overview.mdc` | Always | Project context (this file) |
+| `architecture.mdc` | `**/*.kt` | Clean Architecture + MVVM patterns |
+| `kotlin-compose.mdc` | `**/*.kt` | Modern Kotlin/Compose conventions |
+| `flow-reactive.mdc` | `**/*.kt` | Reactive programming with Flow |
+| `room-database.mdc` | `**/db/**/*.kt` | Room entity/DAO patterns |
+| `ml-module.mdc` | `**/ml/**/*.kt` | ML interfaces and clustering |
+| `mediastore.mdc` | `**/data/**/*.kt` | MediaStore API patterns |
+| `ui-patterns.mdc` | `**/presentation/**/*.kt` | UI/UX guidelines |
+| `navigation.mdc` | `**/navigation/**/*.kt` | Type-safe navigation |
+| `hilt-di.mdc` | `**/di/**/*.kt` | Dependency injection |
+| `privacy.mdc` | `**/*.kt` | Privacy-first principles |
+| `security.mdc` | `**/*.kt` | Security best practices |
+| `performance.mdc` | `**/*.kt` | Performance optimization |
+| `best-practices.mdc` | `**/*.kt` | Common pitfalls and DO's/DON'Ts |
+| `testing.mdc` | `**/test/**/*.kt` | Modern testing patterns |
+
+## Development Workflow
+
+1. **Feature Development**
+   - Start with domain layer (use cases, models)
+   - Implement data layer (repositories, data sources)
+   - Build presentation layer (screens, ViewModels)
+   - Add comprehensive tests at each layer
+
+2. **Code Review Checklist**
+   - [ ] Follows Clean Architecture
+   - [ ] No Android imports in domain layer
+   - [ ] StateFlow/SharedFlow used correctly
+   - [ ] Proper error handling
+   - [ ] Tests included
+   - [ ] No hardcoded strings
+   - [ ] Performance optimized
+   - [ ] Security reviewed
+
+3. **Release Process**
+   - [ ] All tests passing
+   - [ ] ProGuard enabled
+   - [ ] API keys in local.properties
+   - [ ] No debug logs in release
+   - [ ] Performance profiled
+   - [ ] Security audit complete
+
+## Getting Started
+
+For new contributors:
+1. Read `README.md` for setup instructions
+2. Review `ARCHITECTURE.md` for system design
+3. Study `.cursor/rules/` for coding standards
+4. Start with small bug fixes to understand codebase
+5. Follow TDD approach for new features
+
+## Future Enhancements
+
+- [ ] Encrypted cloud sync with end-to-end encryption
+- [ ] Smart search with ML-powered queries
+- [ ] Advanced editing features
+- [ ] Shared albums with family/friends
+- [ ] Automatic backup with deduplication
+- [ ] Widget support
+- [ ] Wear OS companion app

@@ -168,6 +168,39 @@ class ViewerViewModel @Inject constructor(
     fun setZoomed(zoomed: Boolean) {
         _uiState.update { it.copy(isZoomed = zoomed) }
     }
+
+    fun onMediaDeleted(deletedId: Long) {
+        val currentState = _uiState.value
+        val updatedItems = currentState.mediaItems.filterNot { it.id == deletedId }
+
+        if (updatedItems.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    mediaItems = emptyList(),
+                    currentMediaItem = null,
+                    metadata = null,
+                    currentIndex = 0,
+                )
+            }
+            return
+        }
+
+        val newIndex = currentState.currentIndex.coerceIn(0, updatedItems.lastIndex)
+        val newCurrentItem = updatedItems[newIndex]
+
+        _uiState.update {
+            it.copy(
+                mediaItems = updatedItems,
+                currentMediaItem = newCurrentItem,
+                metadata = metadataCache[newCurrentItem.id],
+                currentIndex = newIndex,
+            )
+        }
+
+        if (!metadataCache.containsKey(newCurrentItem.id)) {
+            loadMetadataForItem(newCurrentItem)
+        }
+    }
 }
 
 data class ViewerUiState(

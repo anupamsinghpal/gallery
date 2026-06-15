@@ -40,6 +40,7 @@ import com.smartgallery.presentation.albums.AlbumsScreen
 import com.smartgallery.presentation.gallery.GalleryScreen
 import com.smartgallery.presentation.map.MapScreen
 import com.smartgallery.presentation.people.PeopleScreen
+import com.smartgallery.presentation.settings.SettingsScreen
 import com.smartgallery.presentation.theme.Primary
 import com.smartgallery.presentation.viewer.ViewerScreen
 
@@ -157,7 +158,7 @@ fun SmartGalleryNavHost(
             enterTransition = { fadeIn(animationSpec = tween(300)) },
             exitTransition = { fadeOut(animationSpec = tween(300)) },
         ) {
-            // SettingsScreen() - To be implemented in Iteration 6
+            SettingsScreen(onBackClick = { navController.popBackStack() })
         }
     }
 }
@@ -218,7 +219,10 @@ fun MainScreenWithBottomNav(
                 .padding(paddingValues),
         ) {
             composable(Screen.Gallery.route) {
-                GalleryScreen(onMediaClick = { id, idx -> onMediaClick(id, idx, null) })
+                GalleryScreen(
+                    onMediaClick = { id, idx -> onMediaClick(id, idx, null) },
+                    onSettingsClick = onSettingsClick,
+                )
             }
             composable(Screen.Albums.route) {
                 AlbumsScreen(onMediaClick = onMediaClick)

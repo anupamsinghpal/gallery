@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
+import androidx.paging.insertSeparators
+import androidx.paging.map
 import com.smartgallery.domain.model.MediaItem
 import com.smartgallery.domain.model.MediaType
 import com.smartgallery.domain.usecase.GetMediaItemsUseCase
@@ -14,7 +16,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import javax.inject.Inject
 
 @HiltViewModel
@@ -32,6 +38,29 @@ class GalleryViewModel @Inject constructor(
                 mediaType = state.mediaTypeFilter,
                 bucketId = state.selectedBucketId,
             )
+        }
+        .cachedIn(viewModelScope)
+
+    /** Paging stream with full-width [GalleryListItem.DateHeader] separators injected. */
+    val galleryItems: Flow<PagingData<GalleryListItem>> = mediaItems
+        .map { pagingData ->
+            pagingData
+                .map<MediaItem, GalleryListItem> { GalleryListItem.Media(it) }
+                .insertSeparators { before, after ->
+                    val beforeDate = (before as? GalleryListItem.Media)?.item?.sectionDate
+                    val afterDate = (after as? GalleryListItem.Media)?.item?.sectionDate
+                    when {
+                        after == null -> null // trailing edge
+                        before == null || beforeDate != afterDate -> {
+                            // New section: emit a date header above this item
+                            GalleryListItem.DateHeader(
+                                date = afterDate!!,
+                                label = afterDate.toSectionLabel(),
+                            )
+                        }
+                        else -> null
+                    }
+                }
         }
         .cachedIn(viewModelScope)
 
@@ -75,6 +104,23 @@ class GalleryViewModel @Inject constructor(
         _uiState.update { 
             it.copy(selectedItems = items.map { item -> item.id }.toSet())
         }
+    }
+}
+
+// ── Helpers ─────────────────────────────────────────────────────────────────
+
+private val MediaItem.sectionDate: LocalDate
+    get() = (dateTaken ?: dateAdded).toLocalDate()
+
+private val sectionFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)
+
+private fun LocalDate.toSectionLabel(): String {
+    val today = LocalDate.now()
+    return when (this) {
+        today -> "Today"
+        today.minusDays(1) -> "Yesterday"
+        else -> sectionFormatter.format(this)
     }
 }
 

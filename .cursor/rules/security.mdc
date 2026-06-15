@@ -1,0 +1,412 @@
+---
+description: Security best practices and sensitive data handling
+globs: ["**/*.kt"]
+alwaysApply: false
+---
+
+# Security Best Practices
+
+## Data Encryption
+
+### EncryptedSharedPreferences
+
+```kotlin
+// ✅ GOOD: Use EncryptedSharedPreferences for sensitive data
+@Provides
+@Singleton
+fun provideSecurePreferences(
+    @ApplicationContext context: Context
+): SharedPreferences {
+    val masterKey = MasterKey.Builder(context)
+        .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+        .build()
+
+    return EncryptedSharedPreferences.create(
+        context,
+        "secure_prefs",
+        masterKey,
+        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+    )
+}
+
+// ❌ BAD: Plain SharedPreferences for sensitive data
+val prefs = context.getSharedPreferences("prefs", Context.MODE_PRIVATE)
+prefs.edit().putString("api_token", token).apply()  // Stored in plaintext!
+```
+
+### Room Database Encryption
+
+```kotlin
+// ✅ GOOD: Encrypted database for sensitive data
+@Provides
+@Singleton
+fun provideDatabase(
+    @ApplicationContext context: Context
+): SmartGalleryDatabase {
+    val passphrase = getOrCreateDatabaseKey(context)
+    val factory = SupportFactory(passphrase)
+
+    return Room.databaseBuilder(
+        context,
+        SmartGalleryDatabase::class.java,
+        "smart_gallery.db"
+    )
+        .openHelperFactory(factory)
+        .build()
+}
+
+private fun getOrCreateDatabaseKey(context: Context): ByteArray {
+    // Store key in Android Keystore
+    val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    // Implementation details...
+    return keyBytes
+}
+```
+
+## Secure Network Communication
+
+### Certificate Pinning
+
+```kotlin
+// ✅ GOOD: Certificate pinning for API calls
+@Provides
+@Singleton
+fun provideOkHttpClient(): OkHttpClient {
+    val certificatePinner = CertificatePinner.Builder()
+        .add("api.smartgallery.com", "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+        .build()
+
+    return OkHttpClient.Builder()
+        .certificatePinner(certificatePinner)
+        .addInterceptor(HttpLoggingInterceptor().apply {
+            level = if (BuildConfig.DEBUG) {
+                HttpLoggingInterceptor.Level.BODY
+            } else {
+                HttpLoggingInterceptor.Level.NONE
+            }
+        })
+        .build()
+}
+```
+
+### TLS Configuration
+
+```kotlin
+// ✅ GOOD: Enforce TLS 1.2+
+val connectionSpec = ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS)
+    .tlsVersions(TlsVersion.TLS_1_2, TlsVersion.TLS_1_3)
+    .cipherSuites(
+        CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+        CipherSuite.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+    )
+    .build()
+
+val client = OkHttpClient.Builder()
+    .connectionSpecs(listOf(connectionSpec))
+    .build()
+```
+
+## Input Validation
+
+### Path Traversal Prevention
+
+```kotlin
+// ✅ GOOD: Validate file paths
+suspend fun loadFile(fileName: String): Result<File> =
+    withContext(Dispatchers.IO) {
+        try {
+            // Sanitize filename
+            val sanitized = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "")
+
+            val file = File(context.filesDir, sanitized)
+
+            // Verify it's within our directory
+            if (!file.canonicalPath.startsWith(context.filesDir.canonicalPath)) {
+                return@withContext Result.failure(
+                    SecurityException("Path traversal attempt detected")
+                )
+            }
+
+            Result.success(file)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+// ❌ BAD: Direct file access without validation
+fun loadFile(fileName: String): File {
+    return File(context.filesDir, fileName)  // Vulnerable to "../../../etc/passwd"
+}
+```
+
+### SQL Injection Prevention
+
+```kotlin
+// ✅ GOOD: Use Room's parameterized queries
+@Query("SELECT * FROM media_cache WHERE display_name LIKE :searchQuery")
+suspend fun searchMedia(searchQuery: String): List<MediaCacheEntity>
+
+// Usage
+val results = mediaDao.searchMedia("%$userInput%")
+
+// ❌ BAD: String concatenation (if using raw queries)
+// val query = "SELECT * FROM media WHERE name LIKE '%" + userInput + "%'"
+// Never do this!
+```
+
+## Permission Handling
+
+### Runtime Permissions
+
+```kotlin
+// ✅ GOOD: Check permissions before sensitive operations
+suspend fun loadMediaItems(): Result<List<MediaItem>> {
+    if (!hasMediaPermissions()) {
+        return Result.failure(SecurityException("Missing media permissions"))
+    }
+
+    return try {
+        val items = mediaStoreDataSource.queryMedia()
+        Result.success(items)
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+}
+
+private fun hasMediaPermissions(): Boolean {
+    val permissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        arrayOf(
+            Manifest.permission.READ_MEDIA_IMAGES,
+            Manifest.permission.READ_MEDIA_VIDEO
+        )
+    } else {
+        arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
+    return permissions.all { permission ->
+        ContextCompat.checkSelfPermission(context, permission) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+}
+```
+
+### Scoped Storage
+
+```kotlin
+// ✅ GOOD: Use MediaStore for media operations
+suspend fun saveImage(bitmap: Bitmap, displayName: String): Uri? {
+    val contentValues = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+    }
+
+    val uri = contentResolver.insert(
+        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+        contentValues
+    ) ?: return null
+
+    contentResolver.openOutputStream(uri)?.use { outputStream ->
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 90, outputStream)
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        contentValues.clear()
+        contentValues.put(MediaStore.Images.Media.IS_PENDING, 0)
+        contentResolver.update(uri, contentValues, null, null)
+    }
+
+    return uri
+}
+```
+
+## Logging Security
+
+### Production Logging
+
+```kotlin
+// ✅ GOOD: Conditional logging with sanitization
+object Logger {
+    private const val TAG = "SmartGallery"
+
+    fun d(message: String) {
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, message)
+        }
+    }
+
+    fun e(message: String, throwable: Throwable? = null) {
+        if (BuildConfig.DEBUG) {
+            Log.e(TAG, message, throwable)
+        } else {
+            // In production, send sanitized errors to crash reporting
+            FirebaseCrashlytics.getInstance().apply {
+                log(sanitize(message))
+                throwable?.let { recordException(it) }
+            }
+        }
+    }
+
+    private fun sanitize(message: String): String {
+        // Remove PII, file paths, etc.
+        return message
+            .replace(Regex("/storage/emulated/\\d+/.*"), "[PATH]")
+            .replace(Regex("\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Z|a-z]{2,}\\b"), "[EMAIL]")
+    }
+}
+
+// ❌ BAD: Logging sensitive data
+Log.d("Gallery", "User email: ${user.email}")
+Log.d("Gallery", "File path: ${file.absolutePath}")
+```
+
+### ProGuard Rules for Security
+
+```proguard
+# Remove all logging in release builds
+-assumenosideeffects class android.util.Log {
+    public static *** d(...);
+    public static *** v(...);
+    public static *** i(...);
+}
+
+# Keep crash reporting
+-keep class com.google.firebase.crashlytics.** { *; }
+
+# Obfuscate package names
+-repackageclasses 'a'
+-allowaccessmodification
+```
+
+## API Key Protection
+
+### Build Config Fields
+
+```kotlin
+// build.gradle.kts
+android {
+    defaultConfig {
+        // ❌ BAD: Hardcoded in code
+        // val MAPS_API_KEY = "AIzaSyABC123..."
+
+        // ✅ GOOD: Injected from local.properties
+        val mapsApiKey = project.rootProject
+            .file("local.properties")
+            .takeIf { it.exists() }
+            ?.let { java.util.Properties().apply { load(it.inputStream()) } }
+            ?.getProperty("MAPS_API_KEY")
+            ?: System.getenv("MAPS_API_KEY")
+            ?: ""
+
+        buildConfigField("String", "MAPS_API_KEY", "\"$mapsApiKey\"")
+    }
+}
+
+// local.properties (git-ignored)
+// MAPS_API_KEY=AIzaSyABC123...
+```
+
+## WebView Security
+
+```kotlin
+// ✅ GOOD: Secure WebView configuration
+@SuppressLint("SetJavaScriptEnabled")
+fun configureWebView(webView: WebView) {
+    webView.settings.apply {
+        javaScriptEnabled = true  // Only if necessary
+        allowFileAccess = false
+        allowContentAccess = false
+        allowFileAccessFromFileURLs = false
+        allowUniversalAccessFromFileURLs = false
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            safeBrowsingEnabled = true
+        }
+    }
+
+    // Validate URLs before loading
+    webView.webViewClient = object : WebViewClient() {
+        override fun shouldOverrideUrlLoading(
+            view: WebView?,
+            request: WebResourceRequest?
+        ): Boolean {
+            val url = request?.url?.toString() ?: return true
+            return if (url.startsWith("https://trusted-domain.com")) {
+                false  // Allow
+            } else {
+                true  // Block
+            }
+        }
+    }
+}
+```
+
+## Biometric Authentication
+
+```kotlin
+// ✅ GOOD: Biometric authentication for sensitive features
+class BiometricAuthManager @Inject constructor(
+    private val context: Context
+) {
+    private val executor = ContextCompat.getMainExecutor(context)
+
+    fun authenticate(
+        activity: FragmentActivity,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val biometricPrompt = BiometricPrompt(
+            activity,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(
+                    result: BiometricPrompt.AuthenticationResult
+                ) {
+                    onSuccess()
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    onError(errString.toString())
+                }
+
+                override fun onAuthenticationFailed() {
+                    onError("Authentication failed")
+                }
+            }
+        )
+
+        val promptInfo = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Authenticate to access private photos")
+            .setSubtitle("Use your fingerprint or face")
+            .setNegativeButtonText("Cancel")
+            .setConfirmationRequired(true)
+            .build()
+
+        biometricPrompt.authenticate(promptInfo)
+    }
+}
+```
+
+## Security Checklist
+
+Before releasing:
+
+- [ ] All API keys in `local.properties` (git-ignored)
+- [ ] ProGuard/R8 enabled for release builds
+- [ ] No sensitive data logged in production
+- [ ] HTTPS only for network calls
+- [ ] Certificate pinning for critical APIs
+- [ ] Encrypted storage for sensitive data
+- [ ] Input validation on all user inputs
+- [ ] Runtime permission checks
+- [ ] Security audit of third-party dependencies
+- [ ] Code obfuscation enabled
+- [ ] Debug features disabled in release
+- [ ] WebView properly configured (if used)
+- [ ] Biometric auth for sensitive features
+- [ ] No hardcoded secrets or credentials
+- [ ] Vulnerability scanning complete
+

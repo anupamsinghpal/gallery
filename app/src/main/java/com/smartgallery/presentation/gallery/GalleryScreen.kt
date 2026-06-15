@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -76,15 +78,17 @@ import com.smartgallery.domain.model.MediaType
 import com.smartgallery.presentation.theme.OverlayDark
 import com.smartgallery.presentation.theme.Primary
 import com.smartgallery.presentation.theme.VideoBadge
+import androidx.compose.ui.text.font.FontWeight
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GalleryScreen(
     onMediaClick: (Long, Int) -> Unit,
+    onSettingsClick: () -> Unit,
     viewModel: GalleryViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    val mediaItems = viewModel.mediaItems.collectAsLazyPagingItems()
+    val galleryItems = viewModel.galleryItems.collectAsLazyPagingItems()
 
     var hasPermission by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -114,6 +118,7 @@ fun GalleryScreen(
                 uiState = uiState,
                 onFilterChange = viewModel::setMediaTypeFilter,
                 onClearSelection = viewModel::clearSelection,
+                onSettingsClick = onSettingsClick,
             )
         },
         containerColor = MaterialTheme.colorScheme.background,
@@ -124,7 +129,7 @@ fun GalleryScreen(
             )
         } else {
             GalleryContent(
-                mediaItems = mediaItems,
+                galleryItems = galleryItems,
                 uiState = uiState,
                 paddingValues = paddingValues,
                 onMediaClick = onMediaClick,
@@ -146,6 +151,7 @@ private fun GalleryTopBar(
     uiState: GalleryUiState,
     onFilterChange: (MediaType) -> Unit,
     onClearSelection: () -> Unit,
+    onSettingsClick: () -> Unit,
 ) {
     TopAppBar(
         title = {
@@ -175,6 +181,12 @@ private fun GalleryTopBar(
                     currentFilter = uiState.mediaTypeFilter,
                     onFilterChange = onFilterChange,
                 )
+                IconButton(onClick = onSettingsClick) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = "Settings",
+                    )
+                }
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(
@@ -244,7 +256,7 @@ private fun FilterChipRow(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GalleryContent(
-    mediaItems: LazyPagingItems<MediaItem>,
+    galleryItems: LazyPagingItems<GalleryListItem>,
     uiState: GalleryUiState,
     paddingValues: PaddingValues,
     onMediaClick: (Long, Int) -> Unit,
@@ -259,25 +271,25 @@ private fun GalleryContent(
             .padding(paddingValues),
     ) {
         when {
-            mediaItems.loadState.refresh is LoadState.Loading -> {
+            galleryItems.loadState.refresh is LoadState.Loading -> {
                 CircularProgressIndicator(
                     modifier = Modifier.align(Alignment.Center),
                     color = Primary,
                 )
             }
-            mediaItems.loadState.refresh is LoadState.Error -> {
-                val error = (mediaItems.loadState.refresh as LoadState.Error).error
+            galleryItems.loadState.refresh is LoadState.Error -> {
+                val error = (galleryItems.loadState.refresh as LoadState.Error).error
                 ErrorScreen(
                     message = error.localizedMessage ?: "Unknown error",
-                    onRetry = { mediaItems.retry() },
+                    onRetry = { galleryItems.retry() },
                 )
             }
-            mediaItems.itemCount == 0 -> {
+            galleryItems.itemCount == 0 -> {
                 EmptyGalleryScreen()
             }
             else -> {
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 100.dp), // Adaptive 3-4 columns
+                    columns = GridCells.Adaptive(minSize = 100.dp),
                     state = gridState,
                     contentPadding = PaddingValues(2.dp),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -285,29 +297,46 @@ private fun GalleryContent(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     items(
-                        count = mediaItems.itemCount,
-                        key = { index -> mediaItems[index]?.id ?: index },
+                        count = galleryItems.itemCount,
+                        key = { index ->
+                            when (val item = galleryItems.peek(index)) {
+                                is GalleryListItem.Media -> "media_${item.item.id}"
+                                is GalleryListItem.DateHeader -> "header_${item.date}"
+                                null -> "placeholder_$index"
+                            }
+                        },
+                        span = { index ->
+                            when (galleryItems.peek(index)) {
+                                is GalleryListItem.DateHeader -> GridItemSpan(maxLineSpan)
+                                else -> GridItemSpan(1)
+                            }
+                        },
                     ) { index ->
-                        val mediaItem = mediaItems[index]
-                        if (mediaItem != null) {
-                            MediaGridItem(
-                                mediaItem = mediaItem,
-                                isSelected = mediaItem.id in uiState.selectedItems,
-                                isSelectionMode = uiState.isSelectionMode,
-                                onClick = {
-                                    if (uiState.isSelectionMode) {
-                                        onItemSelectionToggle(mediaItem.id)
-                                    } else {
-                                        onMediaClick(mediaItem.id, index)
-                                    }
-                                },
-                                onLongClick = { onMediaLongClick(mediaItem.id) },
-                            )
+                        when (val item = galleryItems[index]) {
+                            is GalleryListItem.Media -> {
+                                MediaGridItem(
+                                    mediaItem = item.item,
+                                    isSelected = item.item.id in uiState.selectedItems,
+                                    isSelectionMode = uiState.isSelectionMode,
+                                    onClick = {
+                                        if (uiState.isSelectionMode) {
+                                            onItemSelectionToggle(item.item.id)
+                                        } else {
+                                            onMediaClick(item.item.id, 0)
+                                        }
+                                    },
+                                    onLongClick = { onMediaLongClick(item.item.id) },
+                                )
+                            }
+                            is GalleryListItem.DateHeader -> {
+                                DateHeaderItem(label = item.label)
+                            }
+                            null -> { /* paging placeholder */ }
                         }
                     }
 
                     // Loading indicator at bottom
-                    if (mediaItems.loadState.append is LoadState.Loading) {
+                    if (galleryItems.loadState.append is LoadState.Loading) {
                         item {
                             Box(
                                 modifier = Modifier
@@ -326,6 +355,19 @@ private fun GalleryContent(
             }
         }
     }
+}
+
+@Composable
+private fun DateHeaderItem(label: String) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 10.dp),
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)

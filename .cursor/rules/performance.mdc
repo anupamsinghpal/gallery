@@ -1,0 +1,355 @@
+---
+description: Performance optimization patterns and anti-patterns
+globs: ["**/*.kt"]
+alwaysApply: false
+---
+
+# Performance Optimization Rules
+
+## Compose Performance
+
+### Stability and Skippability
+
+```kotlin
+// ✅ GOOD: Stable data class for Compose
+@Immutable
+data class MediaItem(
+    val id: Long,
+    val uri: Uri,
+    val displayName: String,
+    val dateTaken: Long
+)
+
+// ✅ GOOD: Stable collections
+@Immutable
+data class GalleryState(
+    val items: ImmutableList<MediaItem>,
+    val selectedIds: ImmutableSet<Long>
+)
+
+// ❌ AVOID: Mutable properties (unstable)
+data class MediaItem(
+    var id: Long,
+    var isSelected: Boolean
+)
+```
+
+### List Keys and ItemKeys
+
+```kotlin
+// ✅ GOOD: Stable, unique keys
+LazyVerticalGrid(
+    columns = GridCells.Adaptive(100.dp)
+) {
+    items(
+        items = mediaItems,
+        key = { it.id }  // Stable unique key
+    ) { item ->
+        MediaThumbnail(item)
+    }
+}
+
+// ❌ BAD: Index as key (breaks on reordering)
+items(mediaItems.size) { index ->
+    MediaThumbnail(mediaItems[index])
+}
+
+// ❌ BAD: No key (poor performance on changes)
+items(mediaItems) { item ->
+    MediaThumbnail(item)
+}
+```
+
+### Avoid Unnecessary Recomposition
+
+```kotlin
+// ✅ GOOD: Lambda reference (doesn't change)
+@Composable
+fun GalleryGrid(viewModel: GalleryViewModel = hiltViewModel()) {
+    GalleryContent(
+        items = items,
+        onItemClick = viewModel::onItemClick  // Stable reference
+    )
+}
+
+// ❌ BAD: Lambda recreation (causes recomposition)
+@Composable
+fun GalleryGrid(viewModel: GalleryViewModel = hiltViewModel()) {
+    GalleryContent(
+        items = items,
+        onItemClick = { item -> viewModel.onItemClick(item) }  // New lambda each time!
+    )
+}
+```
+
+### Remember Expensive Calculations
+
+```kotlin
+// ✅ GOOD: Remember with keys
+@Composable
+fun MediaGrid(items: List<MediaItem>, filter: String) {
+    val filteredItems = remember(items, filter) {
+        items.filter { it.displayName.contains(filter, ignoreCase = true) }
+    }
+
+    // Use filteredItems
+}
+
+// ❌ BAD: Recalculate every composition
+@Composable
+fun MediaGrid(items: List<MediaItem>, filter: String) {
+    val filteredItems = items.filter { it.displayName.contains(filter, ignoreCase = true) }
+    // Filters on every recomposition!
+}
+```
+
+## Image Loading Optimization
+
+### Coil Configuration
+
+```kotlin
+// ✅ GOOD: Proper image sizing
+@Composable
+fun MediaThumbnail(item: MediaItem, size: Dp = 100.dp) {
+    val sizePx = with(LocalDensity.current) { size.toPx().toInt() }
+
+    AsyncImage(
+        model = ImageRequest.Builder(LocalContext.current)
+            .data(item.uri)
+            .size(sizePx)  // Load only what we need
+            .crossfade(true)
+            .memoryCacheKey(item.id.toString())
+            .diskCacheKey(item.id.toString())
+            .build(),
+        contentDescription = item.displayName,
+        modifier = Modifier.size(size)
+    )
+}
+
+// ❌ BAD: Loading full resolution
+AsyncImage(
+    model = item.uri,  // Loads full 4K image for 100dp thumbnail!
+    modifier = Modifier.size(100.dp)
+)
+```
+
+### Bitmap Sampling
+
+```kotlin
+// ✅ GOOD: Sample large images
+suspend fun loadSampledBitmap(uri: Uri, targetWidth: Int): Bitmap? =
+    withContext(Dispatchers.IO) {
+        contentResolver.openInputStream(uri)?.use { input ->
+            val options = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+                BitmapFactory.decodeStream(input, null, this)
+
+                inSampleSize = calculateInSampleSize(this, targetWidth)
+                inJustDecodeBounds = false
+            }
+
+            contentResolver.openInputStream(uri)?.use { sampledInput ->
+                BitmapFactory.decodeStream(sampledInput, null, options)
+            }
+        }
+    }
+
+fun calculateInSampleSize(options: BitmapFactory.Options, reqWidth: Int): Int {
+    val width = options.outWidth
+    var inSampleSize = 1
+
+    if (width > reqWidth) {
+        inSampleSize = (width / reqWidth).coerceAtLeast(1)
+    }
+
+    return inSampleSize
+}
+```
+
+## Database Performance
+
+### Indexing
+
+```kotlin
+// ✅ GOOD: Index frequently queried columns
+@Entity(
+    tableName = "face_embeddings",
+    indices = [
+        Index(value = ["media_uri"]),
+        Index(value = ["person_id"]),
+        Index(value = ["created_at"])
+    ]
+)
+data class FaceEmbeddingEntity(...)
+
+// ❌ BAD: No indexes on query columns
+@Entity(tableName = "face_embeddings")
+data class FaceEmbeddingEntity(...)  // Slow queries!
+```
+
+### Batch Operations
+
+```kotlin
+// ✅ GOOD: Batch inserts
+@Dao
+interface MediaCacheDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<MediaCacheEntity>)
+}
+
+// Usage
+suspend fun cacheMediaItems(items: List<MediaItem>) {
+    val entities = items.map { it.toEntity() }
+    mediaDao.insertAll(entities)  // Single transaction
+}
+
+// ❌ BAD: Individual inserts
+suspend fun cacheMediaItems(items: List<MediaItem>) {
+    items.forEach { item ->
+        mediaDao.insert(item.toEntity())  // N transactions!
+    }
+}
+```
+
+### Pagination
+
+```kotlin
+// ✅ GOOD: Manual pagination (works on all Android versions)
+suspend fun loadMediaItems(offset: Int, limit: Int): List<MediaItem> =
+    withContext(Dispatchers.IO) {
+        val items = mutableListOf<MediaItem>()
+
+        contentResolver.query(
+            MediaStore.Files.getContentUri("external"),
+            projection,
+            selection,
+            selectionArgs,
+            "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
+        )?.use { cursor ->
+            if (offset > 0 && cursor.count > offset) {
+                cursor.moveToPosition(offset - 1)
+            }
+
+            var count = 0
+            while (cursor.moveToNext() && count < limit) {
+                items.add(cursorToMediaItem(cursor))
+                count++
+            }
+        }
+
+        items
+    }
+```
+
+## Memory Management
+
+### Bitmap Recycling
+
+```kotlin
+// ✅ GOOD: Use try-finally for bitmap cleanup
+suspend fun processBitmap(uri: Uri): Result<ProcessedImage> =
+    withContext(Dispatchers.Default) {
+        var bitmap: Bitmap? = null
+        try {
+            bitmap = loadBitmap(uri)
+            val processed = processImage(bitmap)
+            Result.success(processed)
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            bitmap?.recycle()
+        }
+    }
+```
+
+### Flow Collection
+
+```kotlin
+// ✅ GOOD: Lifecycle-aware collection
+@Composable
+fun GalleryScreen(viewModel: GalleryViewModel = hiltViewModel()) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    // Automatically cancels when leaving composition
+}
+
+// ✅ GOOD: Manual scope with cleanup
+LaunchedEffect(Unit) {
+    viewModel.events.collect { event ->
+        // Handle event
+    }
+    // Automatically cancelled on disposal
+}
+```
+
+## Background Work
+
+### WorkManager for Deferrable Tasks
+
+```kotlin
+// ✅ GOOD: Use WorkManager for background tasks
+class FaceScanWorker(
+    context: Context,
+    params: WorkerParameters
+) : CoroutineWorker(context, params) {
+
+    override suspend fun doWork(): Result {
+        return try {
+            scanAndProcessFaces()
+            Result.success()
+        } catch (e: Exception) {
+            Result.retry()
+        }
+    }
+}
+
+// Schedule work
+val workRequest = OneTimeWorkRequestBuilder<FaceScanWorker>()
+    .setConstraints(
+        Constraints.Builder()
+            .setRequiresBatteryNotLow(true)
+            .build()
+    )
+    .build()
+
+WorkManager.getInstance(context).enqueue(workRequest)
+```
+
+## Profiling Checklist
+
+When optimizing, measure first:
+
+- [ ] Use Compose Layout Inspector to identify recomposition hotspots
+- [ ] Profile with Android Studio Profiler (CPU, Memory, Network)
+- [ ] Check `Layout Bounds` in Developer Options
+- [ ] Monitor memory with `adb shell dumpsys meminfo <package>`
+- [ ] Use `Systrace` for frame timing analysis
+- [ ] Check janky frames with `adb shell dumpsys gfxinfo <package>`
+
+## Anti-Patterns to Avoid
+
+```kotlin
+// ❌ BAD: Storing bitmaps in state
+@Composable
+fun MediaViewer() {
+    var bitmap by remember { mutableStateOf<Bitmap?>(null) }  // Memory leak!
+}
+
+// ❌ BAD: Synchronous I/O on main thread
+fun loadData() {
+    val data = File(path).readText()  // Blocks UI!
+}
+
+// ❌ BAD: Creating new objects in draw scope
+Canvas(modifier = Modifier.fillMaxSize()) {
+    val paint = Paint()  // Created every frame!
+    drawCircle(...)
+}
+
+// ✅ GOOD: Reuse objects
+val paint = remember { Paint() }
+Canvas(modifier = Modifier.fillMaxSize()) {
+    drawCircle(..., paint)
+}
+```
+

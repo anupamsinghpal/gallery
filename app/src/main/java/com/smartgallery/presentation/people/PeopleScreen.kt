@@ -5,8 +5,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,10 +33,14 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -46,13 +52,18 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,6 +87,7 @@ fun PeopleScreen(
     viewModel: PeopleViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    var renameTarget by remember { mutableStateOf<PersonUiModel?>(null) }
 
     // Show review screen if open
     if (uiState.showReviewSuggestions) {
@@ -101,10 +113,40 @@ fun PeopleScreen(
                     )
                 },
                 actions = {
-                    IconButton(onClick = { /* TODO: Search people */ }) {
+                    IconButton(onClick = { viewModel.setSearchActive(true) }) {
                         Icon(
                             imageVector = Icons.Default.Search,
                             contentDescription = "Search people",
+                        )
+                    }
+                },
+                title = {
+                    if (uiState.isSearchActive) {
+                        TextField(
+                            value = uiState.searchQuery,
+                            onValueChange = { viewModel.setSearchQuery(it) },
+                            placeholder = { Text("Search people…") },
+                            singleLine = true,
+                            leadingIcon = {
+                                Icon(Icons.Default.Search, contentDescription = null)
+                            },
+                            trailingIcon = {
+                                IconButton(onClick = { viewModel.setSearchActive(false) }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear search")
+                                }
+                            },
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.background,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                                focusedIndicatorColor = MaterialTheme.colorScheme.primary,
+                                unfocusedIndicatorColor = MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        Text(
+                            text = "People",
+                            style = MaterialTheme.typography.headlineSmall,
                         )
                     }
                 },
@@ -145,17 +187,31 @@ fun PeopleScreen(
                 else -> {
                     Column {
                         // Review suggestions banner
-                        if (uiState.pendingReviewCount > 0) {
+                        if (uiState.pendingReviewCount > 0 && !uiState.isSearchActive) {
                             ReviewSuggestionsBanner(
                                 count = uiState.pendingReviewCount,
                                 onClick = { viewModel.openReviewSuggestions() },
                             )
                         }
-                        
-                        PeopleGrid(
-                            persons = uiState.persons,
-                            onPersonClick = { personId -> viewModel.selectPerson(personId) },
-                        )
+
+                        if (uiState.filteredPersons.isEmpty() && uiState.isSearchActive) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "No people match \"${uiState.searchQuery}\"",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        } else {
+                            PeopleGrid(
+                                persons = uiState.filteredPersons,
+                                onPersonClick = { personId -> viewModel.selectPerson(personId) },
+                                onRenamePerson = { person -> renameTarget = person },
+                            )
+                        }
                     }
                 }
             }
@@ -204,6 +260,7 @@ fun PeopleScreen(
 private fun PeopleGrid(
     persons: List<PersonUiModel>,
     onPersonClick: (Long) -> Unit,
+    onRenamePerson: (PersonUiModel) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LazyVerticalGrid(
@@ -217,20 +274,26 @@ private fun PeopleGrid(
             PersonCard(
                 person = person,
                 onClick = { onPersonClick(person.id) },
+                onRenameClick = { onRenamePerson(person) },
             )
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PersonCard(
     person: PersonUiModel,
     onClick: () -> Unit,
+    onRenameClick: () -> Unit,
 ) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onClick() },
+            .combinedClickable(
+                onClick = { onClick() },
+                onLongClick = { onRenameClick() },
+            ),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -288,6 +351,41 @@ private fun PersonCard(
             )
         }
     }
+}
+
+@Composable
+private fun PersonRenameDialog(
+    currentName: String?,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var nameInput by remember { mutableStateOf(currentName ?: "") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (currentName.isNullOrEmpty()) "Name this person" else "Rename person") },
+        text = {
+            OutlinedTextField(
+                value = nameInput,
+                onValueChange = { nameInput = it },
+                label = { Text("Name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(nameInput.trim()) },
+                enabled = nameInput.isNotBlank(),
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
 }
 
 @Composable

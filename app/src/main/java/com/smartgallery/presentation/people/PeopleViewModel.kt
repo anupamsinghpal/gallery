@@ -1,9 +1,11 @@
 package com.smartgallery.presentation.people
 
 import android.content.ContentResolver
+import android.content.ContentUris
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.MediaStore
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.smartgallery.data.local.db.dao.FaceClusterDao
@@ -65,11 +67,25 @@ class PeopleViewModel @Inject constructor(
             ) { personEntities, reviewCount, reviewItems ->
                 Triple(personEntities, reviewCount, reviewItems)
             }.collect { (personEntities, reviewCount, reviewItems) ->
+                // Build a mediaUri for every person that has a representative face
+                val faceIdToUri: Map<Long, String> = personEntities
+                    .mapNotNull { it.representativeFaceId }
+                    .toSet()
+                    .mapNotNull { faceId ->
+                        faceClusterDao.getFaceEmbeddingById(faceId)?.let { face ->
+                            faceId to ContentUris.withAppendedId(
+                                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                                face.mediaId,
+                            ).toString()
+                        }
+                    }
+                    .toMap()
+
                 val persons = personEntities.map { entity ->
                     PersonUiModel(
                         id = entity.id,
                         name = entity.name,
-                        thumbnailUri = null, // TODO: Get face crop URI from representative face
+                        thumbnailUri = entity.representativeFaceId?.let { faceIdToUri[it] },
                         photoCount = entity.faceCount,
                         confidenceThreshold = entity.confidenceThreshold,
                     )
@@ -363,6 +379,14 @@ class PeopleViewModel @Inject constructor(
     fun clearError() {
         _uiState.update { it.copy(error = null) }
     }
+
+    fun setSearchActive(active: Boolean) {
+        _uiState.update { it.copy(isSearchActive = active, searchQuery = if (!active) "" else it.searchQuery) }
+    }
+
+    fun setSearchQuery(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+    }
 }
 
 data class PeopleUiState(
@@ -376,7 +400,13 @@ data class PeopleUiState(
     val selectedPersonId: Long? = null,
     val pendingReviewCount: Int = 0,
     val showReviewSuggestions: Boolean = false,
-)
+    val searchQuery: String = "",
+    val isSearchActive: Boolean = false,
+) {
+    val filteredPersons: List<PersonUiModel>
+        get() = if (searchQuery.isBlank()) persons
+                else persons.filter { it.name?.contains(searchQuery, ignoreCase = true) == true }
+}
 
 /**
  * UI model for review item.

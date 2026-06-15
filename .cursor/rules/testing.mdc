@@ -1,30 +1,28 @@
 ---
-description: Testing patterns and conventions
+description: Modern testing patterns and conventions with latest tools
 globs: ["**/test/**/*.kt", "**/androidTest/**/*.kt"]
 alwaysApply: false
 ---
 
-# Testing Rules
+# Modern Testing Rules
 
-## Unit Tests
+## Testing Pyramid Strategy
 
-- Test ViewModels with fake repositories
-- Test Use Cases with mock dependencies
-- Test Room DAOs with in-memory database
+```
+              ┌─────────────┐
+              │   E2E Tests │  (Few, critical flows)
+              └─────────────┘
+            ┌───────────────────┐
+            │  Integration Tests │  (More, key interactions)
+            └───────────────────┘
+        ┌─────────────────────────────┐
+        │      Unit Tests              │  (Many, fast, isolated)
+        └─────────────────────────────┘
+```
 
-## UI Tests
+## Unit Testing
 
-- Use Compose testing APIs
-- Test critical user flows (gallery → viewer → metadata)
-- Test permission handling scenarios
-
-## ML Tests
-
-- Verify fake implementations work correctly
-- Test clustering logic with synthetic embeddings
-- Test feedback loop updates centroids correctly
-
-## ViewModel Test Example
+### ViewModel Tests with Turbine
 
 ```kotlin
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -35,46 +33,157 @@ class GalleryViewModelTest {
     
     private lateinit var viewModel: GalleryViewModel
     private lateinit var fakeRepository: FakeMediaRepository
-    
+    private lateinit var getMediaItemsUseCase: GetMediaItemsUseCase
+
     @Before
     fun setup() {
         fakeRepository = FakeMediaRepository()
-        viewModel = GalleryViewModel(GetMediaItemsUseCase(fakeRepository))
+        getMediaItemsUseCase = GetMediaItemsUseCase(fakeRepository)
+        viewModel = GalleryViewModel(getMediaItemsUseCase)
     }
     
     @Test
     fun `initial state is loading`() = runTest {
-        assertEquals(GalleryUiState.Loading, viewModel.uiState.value)
+        viewModel.uiState.test {
+            assertEquals(GalleryUiState.Loading, awaitItem())
+        }
     }
     
     @Test
     fun `loadMedia emits success with items`() = runTest {
-        val items = listOf(createTestMediaItem(1), createTestMediaItem(2))
+        val items = listOf(TestDataFactory.createMediaItem(1), TestDataFactory.createMediaItem(2))
         fakeRepository.setItems(items)
         
-        viewModel.loadMedia()
-        advanceUntilIdle()
-        
-        val state = viewModel.uiState.value
-        assertTrue(state is GalleryUiState.Success)
-        assertEquals(2, (state as GalleryUiState.Success).items.size)
-    }
-}
+        viewModel.uiState.test {
+            assertEquals(GalleryUiState.Loading, awaitItem())
 
-// MainDispatcherRule for coroutine testing
-class MainDispatcherRule(
-    private val dispatcher: TestDispatcher = UnconfinedTestDispatcher()
-) : TestWatcher() {
-    override fun starting(description: Description) {
-        Dispatchers.setMain(dispatcher)
+            viewModel.loadMedia()
+
+            val success = awaitItem()
+            assertTrue(success is GalleryUiState.Success)
+            assertEquals(2, (success as GalleryUiState.Success).items.size)
+        }
     }
-    override fun finished(description: Description) {
-        Dispatchers.resetMain()
+
+    @Test
+    fun `loadMedia emits error on failure`() = runTest {
+        fakeRepository.setShouldFail(true)
+
+        viewModel.uiState.test {
+            skipItems(1) // Skip Loading
+
+            viewModel.loadMedia()
+
+            val error = awaitItem()
+            assertTrue(error is GalleryUiState.Error)
+        }
+    }
+
+    @Test
+    fun `navigation events are emitted correctly`() = runTest {
+        val item = TestDataFactory.createMediaItem(123)
+
+        viewModel.navigationEvents.test {
+            viewModel.onMediaItemClick(item)
+
+            val event = awaitItem()
+            assertTrue(event is NavigationEvent.NavigateToViewer)
+            assertEquals(123L, (event as NavigationEvent.NavigateToViewer).mediaId)
+        }
     }
 }
 ```
 
-## Room DAO Test Example
+### Use Case Tests
+
+```kotlin
+class GetMediaItemsUseCaseTest {
+
+    private lateinit var useCase: GetMediaItemsUseCase
+    private lateinit var fakeRepository: FakeMediaRepository
+
+    @Before
+    fun setup() {
+        fakeRepository = FakeMediaRepository()
+        useCase = GetMediaItemsUseCase(fakeRepository)
+    }
+
+    @Test
+    fun `invoke returns items from repository`() = runTest {
+        val expected = listOf(
+            TestDataFactory.createMediaItem(1),
+            TestDataFactory.createMediaItem(2)
+        )
+        fakeRepository.setItems(expected)
+
+        val result = useCase().first()
+
+        assertEquals(expected, result)
+    }
+
+    @Test
+    fun `invoke filters by type when specified`() = runTest {
+        val allItems = listOf(
+            TestDataFactory.createMediaItem(1, isVideo = false),
+            TestDataFactory.createMediaItem(2, isVideo = true),
+            TestDataFactory.createMediaItem(3, isVideo = false)
+        )
+        fakeRepository.setItems(allItems)
+
+        val result = useCase(filterType = MediaType.IMAGE).first()
+
+        assertEquals(2, result.size)
+        assertTrue(result.all { !it.isVideo })
+    }
+}
+```
+
+## Repository Tests with MockK
+
+```kotlin
+class MediaRepositoryImplTest {
+
+    private lateinit var repository: MediaRepositoryImpl
+    private lateinit var mockDataSource: MediaStoreDataSource
+    private lateinit var mockCache: MediaCacheDao
+    private val testDispatcher = UnconfinedTestDispatcher()
+
+    @Before
+    fun setup() {
+        mockDataSource = mockk()
+        mockCache = mockk(relaxed = true)
+        repository = MediaRepositoryImpl(mockDataSource, mockCache, testDispatcher)
+    }
+
+    @After
+    fun teardown() {
+        unmockkAll()
+    }
+
+    @Test
+    fun `getMediaItems returns data from data source`() = runTest {
+        val expectedItems = listOf(TestDataFactory.createMediaItem())
+        coEvery { mockDataSource.queryMedia(any(), any()) } returns expectedItems
+
+        val result = repository.getMediaItems(offset = 0, limit = 20)
+
+        assertEquals(expectedItems, result)
+        coVerify { mockDataSource.queryMedia(0, 20) }
+    }
+
+    @Test
+    fun `getMediaItems caches results`() = runTest {
+        val items = listOf(TestDataFactory.createMediaItem())
+        coEvery { mockDataSource.queryMedia(any(), any()) } returns items
+
+        repository.getMediaItems(offset = 0, limit = 20)
+
+        coVerify { mockCache.insertAll(any()) }
+    }
+}
+```
+
+## Room DAO Tests
 
 ```kotlin
 @RunWith(AndroidJUnit4::class)
@@ -85,10 +194,13 @@ class FaceClusterDaoTest {
     
     @Before
     fun setup() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
         database = Room.inMemoryDatabaseBuilder(
-            ApplicationProvider.getApplicationContext(),
+            context,
             SmartGalleryDatabase::class.java
-        ).allowMainThreadQueries().build()
+        )
+            .allowMainThreadQueries()
+            .build()
         dao = database.faceClusterDao()
     }
     
@@ -103,6 +215,7 @@ class FaceClusterDaoTest {
         val id = dao.insertPerson(person)
         
         val retrieved = dao.getPersonById(id)
+
         assertNotNull(retrieved)
         assertEquals("Test Person", retrieved?.name)
     }
@@ -118,10 +231,25 @@ class FaceClusterDaoTest {
         val updated = dao.getPersonById(id)
         assertArrayEquals(newCentroid, updated?.centroidEmbedding)
     }
+
+    @Test
+    fun observePersonsEmitsUpdates() = runBlocking {
+        dao.observePersons().test {
+            assertEquals(emptyList<PersonEntity>(), awaitItem())
+
+            dao.insertPerson(PersonEntity(name = "Person 1"))
+            assertEquals(1, awaitItem().size)
+
+            dao.insertPerson(PersonEntity(name = "Person 2"))
+            assertEquals(2, awaitItem().size)
+
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
 }
 ```
 
-## Compose UI Test Example
+## Compose UI Tests
 
 ```kotlin
 @HiltAndroidTest
@@ -133,6 +261,9 @@ class GalleryScreenTest {
     @get:Rule(order = 1)
     val composeTestRule = createAndroidComposeRule<MainActivity>()
     
+    @Inject
+    lateinit var fakeRepository: FakeMediaRepository
+
     @Before
     fun setup() {
         hiltRule.inject()
@@ -140,62 +271,499 @@ class GalleryScreenTest {
     
     @Test
     fun galleryGrid_displaysPhotos() {
+        val items = listOf(
+            TestDataFactory.createMediaItem(1),
+            TestDataFactory.createMediaItem(2),
+            TestDataFactory.createMediaItem(3)
+        )
+        fakeRepository.setItems(items)
+
         composeTestRule.onNodeWithTag("gallery_grid")
+            .assertIsDisplayed()
+
+        composeTestRule.onAllNodesWithTag("media_thumbnail")
+            .assertCountEquals(3)
+    }
+
+    @Test
+    fun galleryGrid_showsLoadingState() {
+        fakeRepository.setLoading(true)
+
+        composeTestRule.onNodeWithTag("loading_indicator")
             .assertIsDisplayed()
     }
     
     @Test
     fun tapPhoto_opensViewer() {
+        val items = listOf(TestDataFactory.createMediaItem(1))
+        fakeRepository.setItems(items)
+
+        composeTestRule.onNodeWithTag("media_thumbnail_1")
+            .performClick()
+
+        composeTestRule.onNodeWithTag("viewer_screen")
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun longPressPhoto_enablesSelectionMode() {
+        val items = listOf(TestDataFactory.createMediaItem(1))
+        fakeRepository.setItems(items)
+
+        composeTestRule.onNodeWithTag("media_thumbnail_1")
+            .performTouchInput { longClick() }
+
+        composeTestRule.onNodeWithText("1 selected")
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun filterChips_filterContent() {
+        val items = listOf(
+            TestDataFactory.createMediaItem(1, isVideo = false),
+            TestDataFactory.createMediaItem(2, isVideo = true)
+        )
+        fakeRepository.setItems(items)
+
+        composeTestRule.onNodeWithText("Photos")
+            .performClick()
+
+        composeTestRule.onAllNodesWithTag("media_thumbnail")
+            .assertCountEquals(1)
+    }
+}
+```
+
+## Integration Tests
+
+```kotlin
+@HiltAndroidTest
+class MediaFlowIntegrationTest {
+
+    @get:Rule(order = 0)
+    val hiltRule = HiltAndroidRule(this)
+
+    @get:Rule(order = 1)
+    val composeTestRule = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun completeUserFlow_galleryToViewerToMetadata() {
+        // Given: App launches with media items
+        composeTestRule.onNodeWithTag("gallery_grid")
+            .assertIsDisplayed()
+
+        // When: User taps first photo
         composeTestRule.onAllNodesWithTag("media_thumbnail")
             .onFirst()
             .performClick()
         
+        // Then: Viewer opens
         composeTestRule.onNodeWithTag("viewer_screen")
+            .assertIsDisplayed()
+
+        // When: User swipes up for metadata
+        composeTestRule.onNodeWithTag("viewer_content")
+            .performTouchInput { swipeUp() }
+
+        // Then: Metadata sheet appears
+        composeTestRule.onNodeWithTag("metadata_sheet")
+            .assertIsDisplayed()
+
+        // And: Metadata is shown
+        composeTestRule.onNodeWithText("File name")
             .assertIsDisplayed()
     }
 }
 ```
 
-## Fake Repository Pattern
+## ML/Clustering Tests
 
 ```kotlin
-class FakeMediaRepository : MediaRepository {
-    private val items = MutableStateFlow<List<MediaItem>>(emptyList())
-    
-    fun setItems(newItems: List<MediaItem>) {
-        items.value = newItems
+class FaceClusterManagerTest {
+
+    private lateinit var clusterManager: FaceClusterManager
+    private lateinit var fakeDao: FakeFaceClusterDao
+
+    @Before
+    fun setup() {
+        fakeDao = FakeFaceClusterDao()
+        clusterManager = FaceClusterManager(fakeDao)
     }
-    
-    override fun getMediaItems(offset: Int, limit: Int): Flow<List<MediaItem>> {
-        return items.map { it.drop(offset).take(limit) }
+
+    @Test
+    fun `findBestMatch returns NoMatch when no persons exist`() = runTest {
+        val embedding = FloatArray(128) { it.toFloat() }
+
+        val result = clusterManager.findBestMatch(embedding)
+
+        assertTrue(result is MatchResult.NoMatch)
     }
-    
-    override fun getAllMediaItems(): Flow<List<MediaItem>> = items
+
+    @Test
+    fun `findBestMatch returns Confident for high similarity`() = runTest {
+        val centroid = FloatArray(128) { 1.0f }
+        val person = PersonEntity(id = 1, name = "John", centroidEmbedding = centroid)
+        fakeDao.addPerson(person)
+
+        val similarEmbedding = FloatArray(128) { 0.99f }
+
+        val result = clusterManager.findBestMatch(similarEmbedding)
+
+        assertTrue(result is MatchResult.Confident)
+        assertEquals(1L, (result as MatchResult.Confident).person.id)
+    }
+
+    @Test
+    fun `updateCentroid recalculates with new embedding`() = runTest {
+        val person = PersonEntity(id = 1, name = "John")
+        fakeDao.addPerson(person)
+
+        val embeddings = listOf(
+            FloatArray(128) { 1.0f },
+            FloatArray(128) { 2.0f }
+        )
+
+        clusterManager.updateCentroid(personId = 1, newEmbedding = embeddings[1])
+
+        val updated = fakeDao.getPersonById(1)
+        assertNotNull(updated?.centroidEmbedding)
+    }
 }
 ```
 
-## Test Data Factory
+## Test Utilities and Helpers
+
+### MainDispatcherRule
+
+```kotlin
+@OptIn(ExperimentalCoroutinesApi::class)
+class MainDispatcherRule(
+    private val dispatcher: TestDispatcher = UnconfinedTestDispatcher()
+) : TestWatcher() {
+    override fun starting(description: Description) {
+        Dispatchers.setMain(dispatcher)
+    }
+
+    override fun finished(description: Description) {
+        Dispatchers.resetMain()
+    }
+}
+```
+
+### Fake Repository Pattern
+
+```kotlin
+class FakeMediaRepository : MediaRepository {
+    private val _items = MutableStateFlow<List<MediaItem>>(emptyList())
+    private var shouldFail = false
+    private var isLoading = false
+
+    fun setItems(items: List<MediaItem>) {
+        _items.value = items
+    }
+
+    fun setShouldFail(fail: Boolean) {
+        shouldFail = fail
+    }
+
+    fun setLoading(loading: Boolean) {
+        isLoading = loading
+    }
+
+    override fun observeMediaItems(): Flow<List<MediaItem>> {
+        return if (shouldFail) {
+            flow { throw IOException("Test error") }
+        } else {
+            _items
+        }
+    }
+    
+    override suspend fun getMediaItems(offset: Int, limit: Int): List<MediaItem> {
+        if (shouldFail) throw IOException("Test error")
+        return _items.value.drop(offset).take(limit)
+    }
+    
+    override suspend fun getMediaMetadata(uri: Uri): MediaMetadata {
+        if (shouldFail) throw IOException("Test error")
+        return TestDataFactory.createMediaMetadata(uri)
+    }
+}
+```
+
+### Test Data Factory
 
 ```kotlin
 object TestDataFactory {
     fun createMediaItem(
         id: Long = Random.nextLong(),
         isVideo: Boolean = false,
-        hasLocation: Boolean = false
+        hasLocation: Boolean = false,
+        displayName: String = "test_$id.jpg"
     ): MediaItem {
         return MediaItem(
             id = id,
             uri = Uri.parse("content://media/external/images/media/$id"),
-            displayName = "test_$id.jpg",
+            displayName = displayName,
             dateTaken = System.currentTimeMillis(),
             dateModified = System.currentTimeMillis(),
-            size = 1024L,
+            size = 1024L * 1024L, // 1MB
             mimeType = if (isVideo) "video/mp4" else "image/jpeg",
             width = 1920,
             height = 1080,
             latitude = if (hasLocation) 37.7749 else null,
-            longitude = if (hasLocation) -122.4194 else null
+            longitude = if (hasLocation) -122.4194 else null,
+            bucketId = 1L,
+            bucketDisplayName = "Camera"
+        )
+    }
+
+    fun createMediaMetadata(
+        uri: Uri = Uri.parse("content://media/external/images/media/1")
+    ): MediaMetadata {
+        return MediaMetadata(
+            uri = uri,
+            displayName = "test.jpg",
+            size = 1024L * 1024L,
+            mimeType = "image/jpeg",
+            width = 1920,
+            height = 1080,
+            dateTaken = System.currentTimeMillis(),
+            dateModified = System.currentTimeMillis(),
+            latitude = 37.7749,
+            longitude = -122.4194,
+            cameraMake = "Google",
+            cameraModel = "Pixel 8",
+            fNumber = 1.8f,
+            exposureTime = "1/100",
+            iso = 100,
+            focalLength = 24.0f
+        )
+    }
+
+    fun createPersonEntity(
+        id: Long = 0,
+        name: String = "Test Person",
+        centroid: FloatArray? = null
+    ): PersonEntity {
+        return PersonEntity(
+            id = id,
+            name = name,
+            centroidEmbedding = centroid,
+            photoCount = 5,
+            confidenceThreshold = 0.7f
         )
     }
 }
 ```
+
+### Fake DAO for Testing
+
+```kotlin
+class FakeFaceClusterDao : FaceClusterDao {
+    private val persons = mutableListOf<PersonEntity>()
+    private val embeddings = mutableListOf<FaceEmbeddingEntity>()
+    private val _personsFlow = MutableStateFlow<List<PersonEntity>>(emptyList())
+
+    fun addPerson(person: PersonEntity) {
+        persons.add(person)
+        _personsFlow.value = persons.toList()
+    }
+
+    override fun observePersons(): Flow<List<PersonEntity>> = _personsFlow
+
+    override suspend fun getPersonById(id: Long): PersonEntity? {
+        return persons.find { it.id == id }
+    }
+
+    override suspend fun insertPerson(person: PersonEntity): Long {
+        val id = (persons.maxOfOrNull { it.id } ?: 0) + 1
+        val newPerson = person.copy(id = id)
+        persons.add(newPerson)
+        _personsFlow.value = persons.toList()
+        return id
+    }
+
+    override suspend fun updatePersonCentroid(personId: Long, centroid: FloatArray) {
+        val index = persons.indexOfFirst { it.id == personId }
+        if (index >= 0) {
+            persons[index] = persons[index].copy(centroidEmbedding = centroid)
+            _personsFlow.value = persons.toList()
+        }
+    }
+
+    override suspend fun getAllPersonsWithEmbeddings(): List<PersonEntity> {
+        return persons.filter { it.centroidEmbedding != null }
+    }
+}
+```
+
+## Testing Best Practices
+
+### Test Organization
+
+```kotlin
+// ✅ GOOD: Descriptive test names
+@Test
+fun `loadMedia emits success when repository returns items`()
+
+@Test
+fun `loadMedia emits error when repository throws exception`()
+
+@Test
+fun `selectItem adds item to selection when not already selected`()
+
+// ❌ BAD: Vague test names
+@Test
+fun test1()
+
+@Test
+fun testLoadMedia()
+```
+
+### AAA Pattern (Arrange-Act-Assert)
+
+```kotlin
+@Test
+fun `onItemClick emits navigation event`() = runTest {
+    // Arrange
+    val item = TestDataFactory.createMediaItem(123)
+    val viewModel = GalleryViewModel(mockUseCase)
+
+    // Act
+    viewModel.onItemClick(item)
+
+    // Assert
+    viewModel.navigationEvents.test {
+        val event = awaitItem()
+        assertTrue(event is NavigationEvent.NavigateToViewer)
+        assertEquals(123L, (event as NavigationEvent.NavigateToViewer).mediaId)
+    }
+}
+```
+
+### Test Coverage Checklist
+
+For ViewModels:
+- [ ] Initial state is correct
+- [ ] State updates on actions
+- [ ] Events are emitted correctly
+- [ ] Error handling works
+- [ ] Loading states are managed
+
+For Use Cases:
+- [ ] Returns expected data
+- [ ] Handles errors gracefully
+- [ ] Transforms data correctly
+- [ ] Business logic is correct
+
+For Repositories:
+- [ ] Data sources are called correctly
+- [ ] Results are cached when appropriate
+- [ ] Errors are propagated
+- [ ] Flow emissions are correct
+
+For UI:
+- [ ] Components render correctly
+- [ ] User interactions work
+- [ ] States are displayed
+- [ ] Navigation works
+- [ ] Error states shown
+
+## Test Dependencies
+
+```kotlin
+// build.gradle.kts (module level)
+dependencies {
+    // Unit testing
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.3")
+    testImplementation("app.cash.turbine:turbine:1.0.0")
+    testImplementation("io.mockk:mockk:1.13.8")
+    testImplementation("com.google.truth:truth:1.1.5")
+
+    // Android testing
+    androidTestImplementation("androidx.test.ext:junit:1.1.5")
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.5.1")
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.6.0")
+    androidTestImplementation("com.google.dagger:hilt-android-testing:2.48")
+    kspAndroidTest("com.google.dagger:hilt-compiler:2.48")
+
+    // Debug implementations
+    debugImplementation("androidx.compose.ui:ui-test-manifest:1.6.0")
+}
+```
+
+## Continuous Integration
+
+```yaml
+# .github/workflows/test.yml
+name: Test
+
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v3
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Run unit tests
+        run: ./gradlew test
+
+      - name: Run instrumentation tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          script: ./gradlew connectedCheck
+
+      - name: Upload test reports
+        uses: actions/upload-artifact@v3
+        if: always()
+        with:
+          name: test-reports
+          path: '**/build/reports/tests/'
+```
+
+## Performance Testing
+
+```kotlin
+@Test
+fun `mediaStore query performance is acceptable`() = runTest {
+    val startTime = System.currentTimeMillis()
+
+    repository.getMediaItems(offset = 0, limit = 100)
+
+    val duration = System.currentTimeMillis() - startTime
+    assertTrue("Query took ${duration}ms, expected < 1000ms", duration < 1000)
+}
+```
+
+## Best Practices Summary
+
+✅ **DO**:
+- Write tests first (TDD when possible)
+- Use descriptive test names
+- Follow AAA pattern
+- Test edge cases and errors
+- Use fake implementations for dependencies
+- Test one thing per test
+- Keep tests fast and isolated
+- Use Turbine for Flow testing
+- Mock external dependencies
+
+❌ **DON'T**:
+- Test implementation details
+- Use real network calls in tests
+- Use real database in unit tests
+- Write flaky tests
+- Test framework code
+- Skip cleanup (use @After)
+- Ignore test failures
+- Test too many things at once
+

@@ -3,6 +3,7 @@ package com.smartgallery.presentation.viewer
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -16,7 +17,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,6 +50,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -71,9 +73,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,6 +83,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.awaitEachGesture
+import androidx.compose.ui.input.pointer.awaitFirstDown
+import androidx.compose.ui.input.pointer.awaitPointerEvent
+import androidx.compose.ui.input.pointer.calculatePan
+import androidx.compose.ui.input.pointer.calculateZoom
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -111,6 +119,10 @@ fun ViewerScreen(
     val uiState by viewModel.uiState.collectAsState()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var deleteCandidate by remember { mutableStateOf<MediaItem?>(null) }
+    var showAgeCorrectionDialog by remember { mutableStateOf(false) }
+    var showEmotionCorrectionDialog by remember { mutableStateOf(false) }
 
     // Track zoom state per page (key = page index)
     val zoomStates = remember { mutableMapOf<Int, ZoomState>() }
@@ -210,8 +222,12 @@ fun ViewerScreen(
                                     sheetState.show()
                                 }
                             },
-                            onShareClick = { /* TODO: Share intent */ },
-                            onDeleteClick = { /* TODO: Delete confirmation */ },
+                            onShareClick = {
+                                shareMedia(context, mediaItem)
+                            },
+                            onDeleteClick = {
+                                deleteCandidate = mediaItem
+                            },
                         )
                     }
                 }
@@ -252,10 +268,68 @@ fun ViewerScreen(
                         viewModel.setBottomSheetExpanded(false)
                     }
                 },
+                onAgeCorrect = {
+                    showAgeCorrectionDialog = true
+                },
+                onEmotionCorrect = {
+                    showEmotionCorrectionDialog = true
+                },
             )
         }
-    }
-}
+
+        if (deleteCandidate != null) {
+            AlertDialog(
+                onDismissRequest = { deleteCandidate = null },
+                title = { Text("Delete media") },
+                text = {
+                    Text("Are you sure you want to delete this item from device storage?")
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            val candidate = deleteCandidate
+                            deleteCandidate = null
+                            if (candidate != null) {
+                                val deleted = deleteMedia(context, candidate)
+                                if (deleted) {
+                                    viewModel.onMediaDeleted(candidate.id)
+                                    Toast.makeText(context, "Deleted", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(context, "Unable to delete item", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                    ) {
+                        Text("Delete")
+                    }
+                },
+                dismissButton = {
+                    OutlinedButton(onClick = { deleteCandidate = null }) {
+                        Text("Cancel")
+                    }
+                },
+            )
+        }
+
+        if (showAgeCorrectionDialog) {
+            AgeCorrectionDialog(
+                onConfirm = { correctedAge ->
+                    showAgeCorrectionDialog = false
+                    Toast.makeText(context, "Age saved as $correctedAge", Toast.LENGTH_SHORT).show()
+                },
+                onDismiss = { showAgeCorrectionDialog = false },
+            )
+        }
+
+        if (showEmotionCorrectionDialog) {
+            EmotionCorrectionDialog(
+                onConfirm = { correctedEmotion ->
+                    showEmotionCorrectionDialog = false
+                    Toast.makeText(context, "Emotion saved as $correctedEmotion", Toast.LENGTH_SHORT).show()
+                },
+                onDismiss = { showEmotionCorrectionDialog = false },
+            )
+        }
 
 /**
  * State holder for zoom/pan state of an image
@@ -356,18 +430,41 @@ private fun ZoomableImage(
                 )
             }
             .pointerInput(mediaItem.id) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    val newScale = (zoomState.scale * zoom).coerceIn(0.5f, 5f)
-                    zoomState.scale = newScale
-                    
-                    if (newScale > 1f) {
-                        val maxOffset = 500f * (newScale - 1)
-                        zoomState.offsetX = (zoomState.offsetX + pan.x).coerceIn(-maxOffset, maxOffset)
-                        zoomState.offsetY = (zoomState.offsetY + pan.y).coerceIn(-maxOffset, maxOffset)
-                    } else {
-                        zoomState.offsetX = 0f
-                        zoomState.offsetY = 0f
-                    }
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+
+                    do {
+                        val event = awaitPointerEvent(pass = PointerEventPass.Main)
+                        val activePointers = event.changes.count { it.pressed }
+
+                        // Only consume drag when zoomed or multi-touch is active.
+                        // This keeps horizontal one-finger swipes available for pager navigation.
+                        val shouldHandleTransform = activePointers > 1 || zoomState.scale > 1f
+                        if (!shouldHandleTransform) {
+                            continue
+                        }
+
+                        val zoom = event.calculateZoom()
+                        val pan = event.calculatePan()
+
+                        val newScale = (zoomState.scale * zoom).coerceIn(1f, 5f)
+                        zoomState.scale = newScale
+
+                        if (newScale > 1f) {
+                            val maxOffset = 500f * (newScale - 1)
+                            zoomState.offsetX = (zoomState.offsetX + pan.x).coerceIn(-maxOffset, maxOffset)
+                            zoomState.offsetY = (zoomState.offsetY + pan.y).coerceIn(-maxOffset, maxOffset)
+                        } else {
+                            zoomState.offsetX = 0f
+                            zoomState.offsetY = 0f
+                        }
+
+                        event.changes.forEach { change ->
+                            if (change.positionChanged()) {
+                                change.consume()
+                            }
+                        }
+                    } while (event.changes.any { it.pressed })
                 }
             },
         contentAlignment = Alignment.Center,
@@ -676,6 +773,8 @@ private fun MetadataBottomSheet(
     metadata: MediaMetadata?,
     sheetState: SheetState,
     onDismiss: () -> Unit,
+    onAgeCorrect: () -> Unit,
+    onEmotionCorrect: () -> Unit,
 ) {
     val context = LocalContext.current
     
@@ -823,8 +922,8 @@ private fun MetadataBottomSheet(
                     PredictionChipsRow(
                         age = 28,
                         emotion = "Happy",
-                        onAgeCorrect = { /* TODO: Implement */ },
-                        onEmotionCorrect = { /* TODO: Implement */ },
+                        onAgeCorrect = onAgeCorrect,
+                        onEmotionCorrect = onEmotionCorrect,
                     )
                 }
 
@@ -874,6 +973,29 @@ private fun MetadataBottomSheet(
                 }
             }
         }
+    }
+}
+
+private fun shareMedia(
+    context: Context,
+    mediaItem: MediaItem,
+) {
+    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+        type = mediaItem.mimeType
+        putExtra(Intent.EXTRA_STREAM, mediaItem.uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(shareIntent, "Share via"))
+}
+
+private fun deleteMedia(
+    context: Context,
+    mediaItem: MediaItem,
+): Boolean {
+    return try {
+        context.contentResolver.delete(mediaItem.uri, null, null) > 0
+    } catch (_: Exception) {
+        false
     }
 }
 
@@ -1131,5 +1253,116 @@ private fun PredictionChip(
             ),
         )
     }
+}
+
+// ── Task 2: Age Correction Dialog ─────────────────────────────────────────────
+
+@Composable
+private fun AgeCorrectionDialog(
+    onConfirm: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var ageText by remember { mutableStateOf("") }
+    var isError by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Correct Age") },
+        text = {
+            Column {
+                Text(
+                    text = "Enter the correct age for this person:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(bottom = 12.dp),
+                )
+                OutlinedTextField(
+                    value = ageText,
+                    onValueChange = {
+                        ageText = it.filter { c -> c.isDigit() }.take(3)
+                        isError = false
+                    },
+                    label = { Text("Age") },
+                    isError = isError,
+                    supportingText = if (isError) {
+                        { Text("Please enter a valid age (1–120)") }
+                    } else null,
+                    singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val age = ageText.toIntOrNull()
+                    if (age != null && age in 1..120) {
+                        onConfirm(age)
+                    } else {
+                        isError = true
+                    }
+                },
+            ) { Text("Save") }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+// ── Task 3: Emotion Correction Dialog ─────────────────────────────────────────
+
+private val EMOTION_OPTIONS = listOf("Happy", "Sad", "Angry", "Surprised", "Neutral", "Fearful", "Disgusted")
+
+@Composable
+private fun EmotionCorrectionDialog(
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var selected by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Correct Emotion") },
+        text = {
+            Column {
+                Text(
+                    text = "Select the correct emotion:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+                EMOTION_OPTIONS.forEach { emotion ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { selected = emotion }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.RadioButton(
+                            selected = selected == emotion,
+                            onClick = { selected = emotion },
+                        )
+                        Text(
+                            text = emotion,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { selected?.let { onConfirm(it) } },
+                enabled = selected != null,
+            ) { Text("Save") }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 

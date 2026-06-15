@@ -1,0 +1,424 @@
+---
+description: Reactive programming patterns with Kotlin Flow and coroutines
+globs: ["**/*.kt"]
+alwaysApply: false
+---
+
+# Reactive Programming with Flow
+
+## Flow Fundamentals
+
+### Flow Creation Patterns
+
+```kotlin
+// ✅ GOOD: flow builder for cold streams
+fun observeMediaItems(): Flow<List<MediaItem>> = flow {
+    while (currentCoroutineContext().isActive) {
+        val items = queryMediaStore()
+        emit(items)
+        delay(30_000) // Refresh every 30s
+    }
+}
+
+// ✅ GOOD: callbackFlow for callbacks
+fun observeMediaStoreChanges(): Flow<Unit> = callbackFlow {
+    val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            trySend(Unit)
+        }
+    }
+
+    contentResolver.registerContentObserver(
+        MediaStore.Files.getContentUri("external"),
+        true,
+        observer
+    )
+
+    awaitClose {
+        contentResolver.unregisterContentObserver(observer)
+    }
+}
+
+// ✅ GOOD: channelFlow for concurrent emissions
+fun scanFaces(images: List<Uri>): Flow<FaceDetectionResult> = channelFlow {
+    images.forEach { uri ->
+        launch {
+            val result = detectFaces(uri)
+            send(result)
+        }
+    }
+}
+```
+
+### Flow Operators
+
+```kotlin
+// ✅ GOOD: Chain operators for transformation
+class MediaRepositoryImpl @Inject constructor(
+    private val mediaStoreDataSource: MediaStoreDataSource,
+    private val mediaCache: MediaCacheDao
+) : MediaRepository {
+
+    override fun observeMediaItems(): Flow<List<MediaItem>> {
+        return mediaStoreDataSource.observeChanges()
+            .debounce(500) // Wait for burst of changes
+            .onStart { emit(Unit) } // Emit immediately
+            .mapLatest { queryMediaStore() } // Cancel previous query
+            .distinctUntilChanged() // Only emit when different
+            .catch { e ->
+                Logger.e("Error loading media", e)
+                emit(emptyList())
+            }
+            .onEach { items ->
+                cacheItems(items)
+            }
+            .flowOn(Dispatchers.IO)
+    }
+}
+```
+
+## StateFlow and SharedFlow
+
+### StateFlow for State
+
+```kotlin
+// ✅ GOOD: StateFlow for UI state
+@HiltViewModel
+class GalleryViewModel @Inject constructor(
+    private val mediaRepository: MediaRepository
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow<UiState>(UiState.Loading)
+    val uiState: StateFlow<UiState> = _uiState.asStateFlow()
+
+    // ✅ Combine multiple flows
+    val galleryData: StateFlow<GalleryData> = combine(
+        mediaRepository.observeMediaItems(),
+        mediaRepository.observeAlbums(),
+        userPreferencesFlow
+    ) { items, albums, prefs ->
+        GalleryData(
+            items = items,
+            albums = albums,
+            sortOrder = prefs.sortOrder
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = GalleryData.Empty
+    )
+}
+```
+
+### SharedFlow for Events
+
+```kotlin
+// ✅ GOOD: SharedFlow for one-time events
+@HiltViewModel
+class ViewerViewModel @Inject constructor() : ViewModel() {
+
+    private val _events = MutableSharedFlow<ViewerEvent>(
+        replay = 0,
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    val events: SharedFlow<ViewerEvent> = _events.asSharedFlow()
+
+    fun onAction(action: ViewerAction) {
+        when (action) {
+            is ViewerAction.Share -> {
+                viewModelScope.launch {
+                    _events.emit(ViewerEvent.ShowShareSheet(action.uri))
+                }
+            }
+        }
+    }
+}
+
+// Collect in UI
+LaunchedEffect(Unit) {
+    viewModel.events.collect { event ->
+        when (event) {
+            is ViewerEvent.ShowShareSheet -> shareContent(event.uri)
+            is ViewerEvent.ShowToast -> showToast(event.message)
+        }
+    }
+}
+```
+
+## Flow Sharing Strategies
+
+### SharingStarted Options
+
+```kotlin
+// ✅ GOOD: WhileSubscribed for lifecycle-aware collection
+val mediaItems: StateFlow<List<MediaItem>> =
+    mediaRepository.observeMediaItems()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 5000),
+            initialValue = emptyList()
+        )
+// Stops upstream when no collectors for 5s, restarts when new collector
+
+// ✅ GOOD: Eagerly for always-active flows
+val userPreferences: StateFlow<UserPreferences> =
+    preferencesRepository.observePreferences()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = UserPreferences.Default
+        )
+// Starts immediately, never stops
+
+// ✅ GOOD: Lazily for on-demand flows
+val expensiveData: StateFlow<Data> =
+    repository.loadExpensiveData()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Lazily,
+            initialValue = Data.Empty
+        )
+// Starts on first collector, never stops
+```
+
+## Error Handling
+
+### Retry Strategies
+
+```kotlin
+// ✅ GOOD: Exponential backoff retry
+fun loadMediaWithRetry(): Flow<List<MediaItem>> = flow {
+    queryMediaStore()
+}.retryWhen { cause, attempt ->
+    if (cause is IOException && attempt < 3) {
+        delay(2.0.pow(attempt.toInt()).toLong() * 1000) // 2s, 4s, 8s
+        true
+    } else {
+        false
+    }
+}
+
+// ✅ GOOD: Conditional retry
+fun observeNetworkData(): Flow<Data> = flow {
+    fetchFromNetwork()
+}.retry(3) { cause ->
+    cause is IOException // Only retry on network errors
+}
+```
+
+### Catch and Recover
+
+```kotlin
+// ✅ GOOD: Catch with fallback
+fun loadMedia(): Flow<List<MediaItem>> {
+    return mediaStoreDataSource.query()
+        .catch { e ->
+            Logger.e("MediaStore query failed", e)
+            emitAll(loadFromCache()) // Fallback to cache
+        }
+}
+
+// ✅ GOOD: Catch with default
+fun getUserSettings(): Flow<Settings> {
+    return settingsRepository.observe()
+        .catch { e ->
+            Logger.e("Settings load failed", e)
+            emit(Settings.Default)
+        }
+}
+```
+
+## Flow Testing
+
+### Test Utilities
+
+```kotlin
+@OptIn(ExperimentalCoroutinesApi::class)
+class MediaRepositoryTest {
+
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    @Test
+    fun `observeMediaItems emits updates`() = runTest {
+        val fakeDataSource = FakeMediaStoreDataSource()
+        val repository = MediaRepositoryImpl(fakeDataSource)
+
+        val items = repository.observeMediaItems()
+            .take(3)
+            .toList()
+
+        assertEquals(3, items.size)
+    }
+
+    @Test
+    fun `observeMediaItems handles errors gracefully`() = runTest {
+        val fakeDataSource = FakeMediaStoreDataSource().apply {
+            shouldThrowError = true
+        }
+        val repository = MediaRepositoryImpl(fakeDataSource)
+
+        val result = repository.observeMediaItems()
+            .first()
+
+        assertTrue(result.isEmpty())
+    }
+}
+
+// Test helper
+class FakeMediaStoreDataSource {
+    var shouldThrowError = false
+    private val changes = MutableSharedFlow<Unit>()
+
+    fun observeChanges(): Flow<Unit> = changes
+
+    suspend fun emitChange() {
+        changes.emit(Unit)
+    }
+
+    suspend fun queryMediaStore(): List<MediaItem> {
+        if (shouldThrowError) throw IOException("Network error")
+        return listOf(/* test data */)
+    }
+}
+```
+
+### Turbine for Flow Testing
+
+```kotlin
+// ✅ GOOD: Use Turbine for comprehensive flow testing
+@Test
+fun `uiState emits loading then success`() = runTest {
+    viewModel.uiState.test {
+        assertEquals(UiState.Loading, awaitItem())
+
+        viewModel.loadMedia()
+
+        val success = awaitItem()
+        assertTrue(success is UiState.Success)
+        assertEquals(3, (success as UiState.Success).items.size)
+
+        cancelAndIgnoreRemainingEvents()
+    }
+}
+```
+
+## Backpressure Handling
+
+### Buffer Strategies
+
+```kotlin
+// ✅ GOOD: Buffer for burst emissions
+fun scanImages(uris: List<Uri>): Flow<ScanResult> {
+    return flow {
+        uris.forEach { uri ->
+            emit(scanImage(uri))
+        }
+    }.buffer(capacity = 10) // Buffer up to 10 items
+}
+
+// ✅ GOOD: conflate for latest value only
+fun observeScrollPosition(): Flow<Int> {
+    return callbackFlow {
+        // Rapid emissions
+    }.conflate() // Keep only latest
+}
+
+// ✅ GOOD: collectLatest to cancel previous
+LaunchedEffect(searchQuery) {
+    searchFlow
+        .collectLatest { results ->
+            // Process results
+            // Cancelled if new query arrives
+        }
+}
+```
+
+## Combining Flows
+
+### Combine Operators
+
+```kotlin
+// ✅ GOOD: combine for multiple independent sources
+val uiData: StateFlow<UiData> = combine(
+    mediaRepository.observeItems(),
+    settingsRepository.observeSettings(),
+    selectionStateFlow
+) { items, settings, selection ->
+    UiData(
+        items = items.filter(settings.filter),
+        sortOrder = settings.sortOrder,
+        selectedIds = selection
+    )
+}.stateIn(
+    scope = viewModelScope,
+    started = SharingStarted.WhileSubscribed(5000),
+    initialValue = UiData.Empty
+)
+
+// ✅ GOOD: flatMapLatest for dependent queries
+fun observeAlbumContents(albumId: Long): Flow<List<MediaItem>> {
+    return albumRepository.observeAlbum(albumId)
+        .flatMapLatest { album ->
+            mediaRepository.observeItemsInAlbum(album.path)
+        }
+}
+
+// ✅ GOOD: zip for paired emissions
+val progress: Flow<Pair<Int, Int>> = combine(
+    completedCount,
+    totalCount
+) { completed, total ->
+    completed to total
+}
+```
+
+## Hot vs Cold Flows
+
+```kotlin
+// Cold Flow - starts on collection
+fun loadData(): Flow<Data> = flow {
+    // Executed per collector
+    val data = expensiveOperation()
+    emit(data)
+}
+
+// Hot Flow - always active
+class LocationManager {
+    private val _location = MutableStateFlow<Location?>(null)
+    val location: StateFlow<Location?> = _location.asStateFlow()
+
+    init {
+        startLocationUpdates()
+    }
+}
+
+// Convert cold to hot with shareIn
+val sharedData: SharedFlow<Data> = loadData()
+    .shareIn(
+        scope = coroutineScope,
+        started = SharingStarted.WhileSubscribed(),
+        replay = 1
+    )
+```
+
+## Best Practices Summary
+
+✅ **DO**:
+- Use `stateIn` for hot state flows
+- Use `shareIn` for hot shared flows
+- Handle errors with `catch`
+- Use appropriate dispatchers with `flowOn`
+- Cancel flows properly with `collectAsStateWithLifecycle`
+- Use `distinctUntilChanged` to avoid duplicate emissions
+- Buffer or conflate for backpressure
+
+❌ **DON'T**:
+- Block inside flow builders
+- Use `GlobalScope` for flows
+- Ignore exceptions in flows
+- Collect flows without lifecycle awareness
+- Create flows in composables (use ViewModel)
+- Forget to specify `started` strategy in `stateIn`
+

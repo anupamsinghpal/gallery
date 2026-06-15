@@ -6,55 +6,194 @@ alwaysApply: true
 
 # Architecture Rules
 
-## Clean Architecture Layers
+## Modern Clean Architecture Layers
 
 ```
-presentation/ → UI (Compose screens, ViewModels)
-domain/       → Business logic (Use cases, domain models, repository interfaces)
-data/         → Data layer (Repository implementations, Room, MediaStore)
-ml/           → ML abstractions and implementations
-sync/         → Future server sync (stubs for now)
-di/           → Hilt dependency injection modules
+┌─────────────────────────────────────────────────────────────┐
+│ PRESENTATION LAYER (Android-aware)                          │
+│ • Jetpack Compose UI                                        │
+│ • ViewModels (StateFlow/SharedFlow)                         │
+│ • Navigation components                                      │
+│ • UI state models                                           │
+└─────────────────────────────────────────────────────────────┘
+                          ↓ (calls)
+┌─────────────────────────────────────────────────────────────┐
+│ DOMAIN LAYER (Pure Kotlin)                                  │
+│ • Use Cases (single responsibility)                         │
+│ • Domain Models (business entities)                         │
+│ • Repository Interfaces (contracts)                         │
+│ • Business Rules & Validation                               │
+└─────────────────────────────────────────────────────────────┘
+                          ↑ (implements)
+┌─────────────────────────────────────────────────────────────┐
+│ DATA LAYER (Android SDK + External APIs)                    │
+│ • Repository Implementations                                │
+│ • Data Sources (MediaStore, Room, Network)                  │
+│ • Data Models (DTOs, Entities)                              │
+│ • Mappers (Data ↔ Domain)                                   │
+└─────────────────────────────────────────────────────────────┘
 ```
 
 ## Layer Dependencies (STRICT)
 
-- `presentation` → `domain` (allowed)
-- `domain` → nothing (pure Kotlin, no Android imports except annotations)
-- `data` → `domain` (implements repository interfaces)
-- `ml` → `domain` (for models), `data` (for Room storage)
-- **NEVER**: `domain` → `data` or `domain` → `presentation`
+✅ **Allowed**:
+- `presentation` → `domain`
+- `data` → `domain`
+- `ml` → `domain`
 
-## MVVM Pattern
+❌ **Forbidden**:
+- `domain` → `presentation`
+- `domain` → `data`
+- `domain` → `ml`
+- `presentation` → `data` (must go through domain)
 
-- ViewModels expose `StateFlow` for UI state, never `LiveData`
-- Use `sealed class` or `sealed interface` for UI states
-- ViewModels should NOT hold references to Context, Views, or Activities
-- Use Hilt `@HiltViewModel` for all ViewModels
+## Modern MVVM Pattern
+
+### ViewModel Best Practices
+
+```kotlin
+@HiltViewModel
+class GalleryViewModel @Inject constructor(
+    private val getMediaItemsUseCase: GetMediaItemsUseCase,
+    private val savedStateHandle: SavedStateHandle
+) : ViewModel() {
+
+    // ✅ Use StateFlow for state
+    private val _uiState = MutableStateFlow<GalleryUiState>(GalleryUiState.Loading)
+    val uiState: StateFlow<GalleryUiState> = _uiState.asStateFlow()
+
+    // ✅ Use SharedFlow for one-time events
+    private val _events = MutableSharedFlow<GalleryEvent>()
+    val events: SharedFlow<GalleryEvent> = _events.asSharedFlow()
+
+    // ✅ Use sealed interfaces for states (prefer over sealed classes)
+    sealed interface GalleryUiState {
+        data object Loading : GalleryUiState
+        data class Success(
+            val items: List<MediaItem>,
+            val isRefreshing: Boolean = false
+        ) : GalleryUiState
+        data class Error(val message: String) : GalleryUiState
+    }
+
+    // ✅ Use sealed interfaces for events
+    sealed interface GalleryEvent {
+        data class ShowToast(val message: String) : GalleryEvent
+        data class NavigateToViewer(val itemId: Long) : GalleryEvent
+    }
+
+    // ✅ Single action handler
+    fun onAction(action: GalleryAction) {
+        when (action) {
+            is GalleryAction.LoadMedia -> loadMedia()
+            is GalleryAction.SelectItem -> selectItem(action.item)
+            // ...
+        }
+    }
+}
+```
+
+### Unidirectional Data Flow (UDF)
+
+```
+┌──────────────────────────────────────────────┐
+│                   Screen                      │
+│  • Renders UI based on state                 │
+│  • Emits user actions to ViewModel           │
+└──────────────────────────────────────────────┘
+                    ↓ (actions)
+┌──────────────────────────────────────────────┐
+│                 ViewModel                     │
+│  • Handles actions                            │
+│  • Updates state                              │
+│  • Emits events                               │
+└──────────────────────────────────────────────┘
+                    ↓ (calls)
+┌──────────────────────────────────────────────┐
+│                 Use Cases                     │
+│  • Executes business logic                   │
+│  • Returns results/errors                    │
+└──────────────────────────────────────────────┘
+                    ↓ (calls)
+┌──────────────────────────────────────────────┐
+│                Repository                     │
+│  • Coordinates data sources                  │
+│  • Returns domain models                     │
+└──────────────────────────────────────────────┘
+```
 
 ## Package Structure
 
 ```
 com.smartgallery/
-├── app/                    → Application class
+├── app/
+│   └── SmartGalleryApp.kt         → Application class
+├── presentation/
+│   ├── gallery/
+│   │   ├── GalleryScreen.kt
+│   │   ├── GalleryViewModel.kt
+│   │   └── components/            → Reusable gallery components
+│   ├── viewer/
+│   │   ├── ViewerScreen.kt
+│   │   ├── ViewerViewModel.kt
+│   │   └── components/
+│   ├── map/
+│   │   ├── MapScreen.kt
+│   │   └── MapViewModel.kt
+│   ├── people/
+│   │   ├── PeopleScreen.kt
+│   │   └── PeopleViewModel.kt
+│   ├── albums/
+│   │   ├── AlbumsScreen.kt
+│   │   └── AlbumsViewModel.kt
+│   ├── navigation/
+│   │   └── NavGraph.kt
+│   └── theme/
+│       ├── Theme.kt
+│       ├── Color.kt
+│       └── Type.kt
+├── domain/
+│   ├── model/
+│   │   ├── MediaItem.kt
+│   │   ├── LocationGroup.kt
+│   │   └── PredictionModels.kt
+│   ├── repository/
+│   │   └── MediaRepository.kt      → Interface only
+│   └── usecase/
+│       ├── GetMediaItemsUseCase.kt
+│       ├── GetMediaMetadataUseCase.kt
+│       └── PredictionUseCases.kt
 ├── data/
 │   ├── local/
-│   │   ├── db/            → Room (entities, DAOs, database)
-│   │   └── mediastore/    → MediaStore data source
-│   └── repository/        → Repository implementations
-├── di/                     → Hilt modules
-├── domain/
-│   ├── model/             → Domain models (MediaItem, etc.)
-│   ├── repository/        → Repository interfaces
-│   └── usecase/           → Use cases
-├── ml/                     → ML interfaces and implementations
-├── presentation/
-│   ├── gallery/           → Gallery screen
-│   ├── viewer/            → Viewer screen
-│   ├── map/               → Map screen
-│   ├── people/            → People/faces screen
-│   ├── navigation/        → Navigation graph
-│   └── theme/             → Compose theme
-├── sync/                   → Sync manager (stubs)
-└── util/                   → Utilities and extensions
+│   │   ├── db/
+│   │   │   ├── SmartGalleryDatabase.kt
+│   │   │   ├── entity/
+│   │   │   │   ├── FaceEntities.kt
+│   │   │   │   ├── PredictionEntities.kt
+│   │   │   │   └── MediaCacheEntity.kt
+│   │   │   ├── dao/
+│   │   │   │   ├── FaceClusterDao.kt
+│   │   │   │   └── FeedbackDao.kt
+│   │   │   └── converter/
+│   │   │       └── Converters.kt
+│   │   └── mediastore/
+│   │       └── MediaStoreDataSource.kt
+│   └── repository/
+│       └── MediaRepositoryImpl.kt   → Implementation
+├── ml/
+│   ├── MLProcessor.kt
+│   ├── PlaceholderMLProvider.kt
+│   ├── FakeMLImplementations.kt
+│   ├── FaceClusterManager.kt
+│   └── CalibrationManager.kt
+├── sync/
+│   ├── SyncManager.kt
+│   └── SyncSettings.kt
+├── di/
+│   ├── AppModule.kt
+│   ├── DatabaseModule.kt
+│   ├── RepositoryModule.kt
+│   └── MLModule.kt
+└── util/
+    └── Extensions.kt
 ```
